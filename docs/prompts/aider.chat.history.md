@@ -5756,3 +5756,873 @@ cd backend && python manage.py test accounts
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-04 13:49:47
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/05-models.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 68 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added tasks/05-models.md to the chat (read-only).  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tasks/05-models.md  
+
+To complete task 05, I need to edit these existing files, which are currently empty in the repo. Please add them to the chat:
+
+backend/catalog/models.py
+backend/catalog/admin.py
+backend/bookings/models.py
+backend/bookings/admin.py
+
+Once they're added, I'll write the models and admin registrations. I'll also create the migration files as new files, since you asked me not to use shell generators.
+
+> Tokens: 7.6k sent, 86 received. Cost: $0.02 message, $0.02 session.  
+> backend/bookings/admin.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/models.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/catalog/admin.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/catalog/models.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I'm adding the models, admin registrations and migrations for the `catalog` and `bookings` apps, following `docs/SPEC.md` and the task file.
+
+- **Catalog:** `Service`, `Mechanic` (OneToOne `user`, M2M `services` through `MechanicService`) and `MechanicService`, with the unique constraint on (`mechanic`, `service`).
+- **Bookings:** `Booking` (status as `TextChoices`, indexes on (`mechanic`, `start_at`), (`client`, `start_at`) and `status`) and `BookingEvent`.
+- **Foreign keys:** On `Booking` and `BookingEvent` they use `PROTECT`, so history isn't lost when a user, mechanic or service is deleted. `BookingEvent.booking` uses `CASCADE`.
+- **Migrations:** I wrote them by hand as new files, since you asked for no shell generators, and they should match the models exactly.
+- **Assumption:** `DEFAULT_AUTO_FIELD` is `BigAutoField`, which is the Django default for new apps.
+
+backend/catalog/models.py
+```python
+<<<<<<< SEARCH
+# Service, Mechanic and MechanicService models will be added in the models task.
+=======
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+
+
+class Service(models.Model):
+    name = models.CharField(max_length=255)
+    duration_min = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "services"
+
+    def __str__(self):
+        return self.name
+
+
+class Mechanic(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mechanic_profile",
+    )
+    name = models.CharField(max_length=255)
+    specialization = models.CharField(max_length=255)
+    bio = models.TextField(null=True, blank=True)
+    image_url = models.CharField(max_length=500, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    services = models.ManyToManyField(
+        Service,
+        through="MechanicService",
+        related_name="mechanics",
+    )
+
+    class Meta:
+        db_table = "mechanics"
+
+    def __str__(self):
+        return self.name
+
+
+class MechanicService(models.Model):
+    mechanic = models.ForeignKey(
+        Mechanic,
+        on_delete=models.CASCADE,
+        related_name="mechanic_services",
+    )
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.CASCADE,
+        related_name="mechanic_services",
+    )
+
+    class Meta:
+        db_table = "mechanic_services"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mechanic", "service"],
+                name="uniq_mechanic_service",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.mechanic_id} - {self.service_id}"
+>>>>>>> REPLACE
+```
+
+backend/catalog/admin.py
+```python
+<<<<<<< SEARCH
+# Admin registrations will be added together with the catalog models.
+=======
+from django.contrib import admin
+
+from .models import Mechanic, MechanicService, Service
+
+
+@admin.register(Service)
+class ServiceAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "duration_min", "price", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("name",)
+
+
+class MechanicServiceInline(admin.TabularInline):
+    model = MechanicService
+    extra = 1
+
+
+@admin.register(Mechanic)
+class MechanicAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "specialization", "user", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("name", "specialization")
+    inlines = [MechanicServiceInline]
+>>>>>>> REPLACE
+```
+
+backend/catalog/migrations/0001_initial.py
+```python
+<<<<<<< SEARCH
+=======
+import decimal
+
+import django.core.validators
+import django.db.models.deletion
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    initial = True
+
+    dependencies = [
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name="Service",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("name", models.CharField(max_length=255)),
+                (
+                    "duration_min",
+                    models.PositiveIntegerField(
+                        validators=[django.core.validators.MinValueValidator(1)]
+                    ),
+                ),
+                (
+                    "price",
+                    models.DecimalField(
+                        decimal_places=2,
+                        max_digits=10,
+                        validators=[
+                            django.core.validators.MinValueValidator(
+                                decimal.Decimal("0.01")
+                            )
+                        ],
+                    ),
+                ),
+                ("is_active", models.BooleanField(default=True)),
+            ],
+            options={
+                "db_table": "services",
+            },
+        ),
+        migrations.CreateModel(
+            name="Mechanic",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("name", models.CharField(max_length=255)),
+                ("specialization", models.CharField(max_length=255)),
+                ("bio", models.TextField(blank=True, null=True)),
+                (
+                    "image_url",
+                    models.CharField(blank=True, max_length=500, null=True),
+                ),
+                ("is_active", models.BooleanField(default=True)),
+                (
+                    "user",
+                    models.OneToOneField(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="mechanic_profile",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "mechanics",
+            },
+        ),
+        migrations.CreateModel(
+            name="MechanicService",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "mechanic",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="mechanic_services",
+                        to="catalog.mechanic",
+                    ),
+                ),
+                (
+                    "service",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="mechanic_services",
+                        to="catalog.service",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "mechanic_services",
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=("mechanic", "service"),
+                        name="uniq_mechanic_service",
+                    )
+                ],
+            },
+        ),
+        migrations.AddField(
+            model_name="mechanic",
+            name="services",
+            field=models.ManyToManyField(
+                related_name="mechanics",
+                through="catalog.MechanicService",
+                to="catalog.service",
+            ),
+        ),
+    ]
+>>>>>>> REPLACE
+```
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+# Booking and BookingEvent models will be added in the models task.
+=======
+from django.conf import settings
+from django.db import models
+
+
+class Booking(models.Model):
+    class Status(models.TextChoices):
+        CREATED = "created", "Created"
+        CONFIRMED = "confirmed", "Confirmed"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    client = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    mechanic = models.ForeignKey(
+        "catalog.Mechanic",
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    service = models.ForeignKey(
+        "catalog.Service",
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    start_at = models.DateTimeField()
+    end_at = models.DateTimeField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.CREATED,
+    )
+    # Snapshot of the service price at booking time.
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    comment = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bookings"
+        indexes = [
+            models.Index(
+                fields=["mechanic", "start_at"],
+                name="bookings_mechanic_start_idx",
+            ),
+            models.Index(
+                fields=["client", "start_at"],
+                name="bookings_client_start_idx",
+            ),
+            models.Index(fields=["status"], name="bookings_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"Booking #{self.pk} ({self.status})"
+
+
+class BookingEvent(models.Model):
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="booking_events",
+    )
+    from_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=20)
+    note = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "booking_events"
+
+    def __str__(self):
+        return f"Booking #{self.booking_id}: {self.from_status} -> {self.to_status}"
+>>>>>>> REPLACE
+```
+
+backend/bookings/admin.py
+```python
+<<<<<<< SEARCH
+# Admin registrations will be added together with the booking models.
+=======
+from django.contrib import admin
+
+from .models import Booking, BookingEvent
+
+
+class BookingEventInline(admin.TabularInline):
+    model = BookingEvent
+    extra = 0
+    can_delete = False
+    readonly_fields = ("actor", "from_status", "to_status", "note", "created_at")
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Booking)
+class BookingAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "client",
+        "mechanic",
+        "service",
+        "start_at",
+        "end_at",
+        "status",
+        "price",
+    )
+    list_filter = ("status", "mechanic")
+    search_fields = ("client__username", "mechanic__name", "service__name")
+    date_hierarchy = "start_at"
+    inlines = [BookingEventInline]
+
+
+@admin.register(BookingEvent)
+class BookingEventAdmin(admin.ModelAdmin):
+    list_display = ("id", "booking", "actor", "from_status", "to_status", "created_at")
+    list_filter = ("to_status",)
+>>>>>>> REPLACE
+```
+
+backend/bookings/migrations/0001_initial.py
+```python
+<<<<<<< SEARCH
+=======
+import django.db.models.deletion
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    initial = True
+
+    dependencies = [
+        ("catalog", "0001_initial"),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name="Booking",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("start_at", models.DateTimeField()),
+                ("end_at", models.DateTimeField()),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("created", "Created"),
+                            ("confirmed", "Confirmed"),
+                            ("completed", "Completed"),
+                            ("cancelled", "Cancelled"),
+                        ],
+                        default="created",
+                        max_length=20,
+                    ),
+                ),
+                ("price", models.DecimalField(decimal_places=2, max_digits=10)),
+                ("comment", models.TextField(blank=True, null=True)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
+                (
+                    "client",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="bookings",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "mechanic",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="bookings",
+                        to="catalog.mechanic",
+                    ),
+                ),
+                (
+                    "service",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="bookings",
+                        to="catalog.service",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "bookings",
+                "indexes": [
+                    models.Index(
+                        fields=["mechanic", "start_at"],
+                        name="bookings_mechanic_start_idx",
+                    ),
+                    models.Index(
+                        fields=["client", "start_at"],
+                        name="bookings_client_start_idx",
+                    ),
+                    models.Index(
+                        fields=["status"],
+                        name="bookings_status_idx",
+                    ),
+                ],
+            },
+        ),
+        migrations.CreateModel(
+            name="BookingEvent",
+            fields=[
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("from_status", models.CharField(max_length=20)),
+                ("to_status", models.CharField(max_length=20)),
+                ("note", models.TextField(blank=True, null=True)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                (
+                    "actor",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="booking_events",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "booking",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="events",
+                        to="bookings.booking",
+                    ),
+                ),
+            ],
+            options={
+                "db_table": "booking_events",
+            },
+        ),
+    ]
+>>>>>>> REPLACE
+```
+
+To confirm the hand-written migrations match the models, you can run this (it only reports differences and changes nothing):
+
+```bash
+python backend/manage.py makemigrations --check --dry-run
+```
+
+Then apply them with `python backend/manage.py migrate`.
+
+> Tokens: 7.8k sent, 3.0k received. Cost: $0.05 message, $0.06 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` doesn't need any changes. Task 05 only touches the `catalog` and `bookings` models, admin and migrations, and the edits I proposed above cover all of that. No other files are needed.
+
+Once you've applied those edits, run the check and migrate commands yourself, since your conventions say you do that:
+
+```bash
+python backend/manage.py makemigrations --check --dry-run
+python backend/manage.py migrate
+```
+
+If `makemigrations --check` reports any differences, send me the output and I'll fix the hand-written migrations.
+
+> Tokens: 11k sent, 120 received. Cost: $0.02 message, $0.09 session.  
+> python backend/manage.py makemigrations --check --dry-run
+python backend/manage.py migrate  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки из прошлого ответа не применились. Повтори их полностью сейчас: models.py и admin.py в catalog и bookings. Файлы миграций НЕ пиши вручную — я сгенерирую их через makemigrations.  
+
+Here are the model and admin edits for `catalog` and `bookings` again. I haven't written any migration files, so you can generate them with `makemigrations`.
+
+- **Catalog:** `Service`, `Mechanic` (nullable OneToOne `user`, M2M `services` through `MechanicService`, `image_url`) and `MechanicService` with a unique constraint on (`mechanic`, `service`).
+- **Bookings:** `Booking` (`Status` as `TextChoices`, indexes on (`mechanic`, `start_at`), (`client`, `start_at`) and `status`) and `BookingEvent`.
+- **Foreign keys:** On `Booking` and `BookingEvent` they use `PROTECT`, so history survives deletion of a user, mechanic or service. `BookingEvent.booking` uses `CASCADE`.
+- **Table names:** Set through `db_table`.
+- **Admin:** All five models are registered, with inlines for mechanic services and booking events.
+
+backend/catalog/models.py
+```python
+<<<<<<< SEARCH
+# Service, Mechanic and MechanicService models will be added in the models task.
+=======
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+
+
+class Service(models.Model):
+    name = models.CharField(max_length=255)
+    duration_min = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "services"
+
+    def __str__(self):
+        return self.name
+
+
+class Mechanic(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mechanic_profile",
+    )
+    name = models.CharField(max_length=255)
+    specialization = models.CharField(max_length=255)
+    bio = models.TextField(null=True, blank=True)
+    image_url = models.CharField(max_length=500, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    services = models.ManyToManyField(
+        Service,
+        through="MechanicService",
+        related_name="mechanics",
+    )
+
+    class Meta:
+        db_table = "mechanics"
+
+    def __str__(self):
+        return self.name
+
+
+class MechanicService(models.Model):
+    mechanic = models.ForeignKey(
+        Mechanic,
+        on_delete=models.CASCADE,
+        related_name="mechanic_services",
+    )
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.CASCADE,
+        related_name="mechanic_services",
+    )
+
+    class Meta:
+        db_table = "mechanic_services"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mechanic", "service"],
+                name="uniq_mechanic_service",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.mechanic_id} - {self.service_id}"
+>>>>>>> REPLACE
+```
+
+backend/catalog/admin.py
+```python
+<<<<<<< SEARCH
+# Admin registrations will be added together with the catalog models.
+=======
+from django.contrib import admin
+
+from .models import Mechanic, MechanicService, Service
+
+
+@admin.register(Service)
+class ServiceAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "duration_min", "price", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("name",)
+
+
+class MechanicServiceInline(admin.TabularInline):
+    model = MechanicService
+    extra = 1
+
+
+@admin.register(Mechanic)
+class MechanicAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "specialization", "user", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("name", "specialization")
+    inlines = [MechanicServiceInline]
+>>>>>>> REPLACE
+```
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+# Booking and BookingEvent models will be added in the models task.
+=======
+from django.conf import settings
+from django.db import models
+
+
+class Booking(models.Model):
+    class Status(models.TextChoices):
+        CREATED = "created", "Created"
+        CONFIRMED = "confirmed", "Confirmed"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    client = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    mechanic = models.ForeignKey(
+        "catalog.Mechanic",
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    service = models.ForeignKey(
+        "catalog.Service",
+        on_delete=models.PROTECT,
+        related_name="bookings",
+    )
+    start_at = models.DateTimeField()
+    end_at = models.DateTimeField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.CREATED,
+    )
+    # Snapshot of the service price at booking time.
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    comment = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bookings"
+        indexes = [
+            models.Index(
+                fields=["mechanic", "start_at"],
+                name="bookings_mechanic_start_idx",
+            ),
+            models.Index(
+                fields=["client", "start_at"],
+                name="bookings_client_start_idx",
+            ),
+            models.Index(fields=["status"], name="bookings_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"Booking #{self.pk} ({self.status})"
+
+
+class BookingEvent(models.Model):
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="booking_events",
+    )
+    from_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=20)
+    note = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "booking_events"
+
+    def __str__(self):
+        return f"Booking #{self.booking_id}: {self.from_status} -> {self.to_status}"
+>>>>>>> REPLACE
+```
+
+backend/bookings/admin.py
+```python
+<<<<<<< SEARCH
+# Admin registrations will be added together with the booking models.
+=======
+from django.contrib import admin
+
+from .models import Booking, BookingEvent
+
+
+class BookingEventInline(admin.TabularInline):
+    model = BookingEvent
+    extra = 0
+    can_delete = False
+    readonly_fields = ("actor", "from_status", "to_status", "note", "created_at")
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Booking)
+class BookingAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "client",
+        "mechanic",
+        "service",
+        "start_at",
+        "end_at",
+        "status",
+        "price",
+    )
+    list_filter = ("status", "mechanic")
+    search_fields = ("client__username", "mechanic__name", "service__name")
+    date_hierarchy = "start_at"
+    inlines = [BookingEventInline]
+
+
+@admin.register(BookingEvent)
+class BookingEventAdmin(admin.ModelAdmin):
+    list_display = ("id", "booking", "actor", "from_status", "to_status", "created_at")
+    list_filter = ("to_status",)
+>>>>>>> REPLACE
+```
+
+Once the edits are applied, generate and apply the migrations yourself:
+
+```bash
+python backend/manage.py makemigrations catalog bookings
+python backend/manage.py migrate
+```
+
+> Tokens: 11k sent, 1.6k received. Cost: $0.04 message, $0.12 session.  
+> Applied edit to backend/bookings/models.py  
+> Applied edit to backend/bookings/admin.py  
+> Applied edit to backend/catalog/models.py  
+> Applied edit to backend/catalog/admin.py  
+> Commit a904bc9 feat: add catalog and booking models with admin registrations  
+> python backend/manage.py makemigrations catalog bookings
+python backend/manage.py migrate  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
