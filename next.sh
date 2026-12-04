@@ -16,7 +16,7 @@ read -rp "Запустить Aider с этой задачей? [y/N] " a; [ "$a"
 args=()
 [ -f CONVENTIONS.md ] && args+=(--read CONVENTIONS.md)
 [ -f docs/SPEC.md ]   && args+=(--read docs/SPEC.md)
-aider "${args[@]}" --message-file "$next"
+echo ">>> Напиши в Aider: Выполни задачу из $next . Когда закоммитит — /exit"; aider "${args[@]}" --read "$next"
 
 echo; echo "=== Что изменилось ==="; git log --oneline -5; git status --short
 if [ -f backend/manage.py ]; then
