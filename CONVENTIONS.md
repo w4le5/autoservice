@@ -21,3 +21,4 @@
     3. **Error**: User-friendly error message.
 - **API**: Use a centralized Axios instance or similar for JWT handling.
 - Создавай файлы правками, а не через django-admin, npm create и другие shell-генераторы. Не запускай migrate/check сам — это делаю я.
+- Прежде чем писать правки, перечисли файлы, которые нужно изменить, и попроси добавить их в чат. Правки пиши только после того, как файлы добавлены. Файлы миграций не пиши вручную.
