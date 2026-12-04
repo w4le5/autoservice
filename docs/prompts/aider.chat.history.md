@@ -2445,3 +2445,1971 @@ docs/PLAN.md
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-11-21 18:01:42
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider docs/SPEC.md docs/PLAN.md  
+> Aider v0.86.1  
+> Model: gemini/gemini-3-flash-preview with whole edit format  
+> Git repo: .git with 36 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added docs/PLAN.md to the chat.  
+> Added docs/SPEC.md to the chat.  
+
+#### Два исправления, код не пиши. 1) В docs/SPEC.md в разделе Backend Test Plan пункты 5–15 продублированы — удали дубль, оставь нумерацию 1–18 подряд. 2) В docs/PLAN.md проверь, что есть все задачи 12–21 с заголовками  
+
+I have reviewed the files provided in the chat and verified their contents against your request.
+
+1.  **`docs/SPEC.md`**: I checked the "Backend Test Plan" section. In the version provided in the chat, items 1 through 18 are already listed sequentially without any duplication of points 5–15.
+2.  **`docs/PLAN.md`**: I verified that tasks 12 through 21 are present, each with its appropriate header and sub-tasks.
+
+Since the files already match your requirements, no changes are needed.
+
+docs/PLAN.md
+```
+# Implementation Plan - Car Service Booking System
+
+## Phase 1: Backend Foundation
+- [ ] **Task 1: Backend Skeleton Setup**
+    - Initialize Django project with DRF.
+    - Configure MySQL connection and `.env` loading.
+    - Setup basic project structure and `requirements.txt`.
+    - *Verification*: `python manage.py runserver` starts without errors; database connection is successful.
+
+- [ ] **Task 2: Custom User Model & Auth**
+    - Implement custom `User` model with `role` (client, mechanic, admin).
+    - Configure `djangorestframework-simplejwt` with token blacklisting.
+    - Create endpoints: `/api/auth/register/`, `/api/auth/login/`, `/api/auth/refresh/`, `/api/auth/logout/`, `/api/auth/me/`.
+    - *Tests*: Unit tests for registration, login, refresh, logout, and profile retrieval.
+    - *Verification*: Register a user and obtain JWT tokens via `/api/auth/login/`.
+
+- [ ] **Task 3: Database Models**
+    - Implement models: `Service`, `Mechanic`, `Booking`, `BookingEvent`.
+    - Setup M2M relationship for `mechanic_services`.
+    - Run migrations.
+    - *Tests*: Unit tests for model constraints and relationships.
+    - *Verification*: Check MySQL tables to ensure all 6 custom tables and fields exist.
+
+- [ ] **Task 4: Demo Data Seeding**
+    - Create a management command `seed` to populate the database.
+    - Requirements: 1 Admin, 1 Mechanic user, 1 Client user, 20 Mechanic profiles, 30+ Bookings across all statuses.
+    - *Verification*: Run `python manage.py seed` and verify data in Django Admin.
+
+## Phase 2: Core Booking Logic
+- [ ] **Task 5: Mechanic Catalog API**
+    - Create endpoints for active Mechanics with search (name/specialization), filtering by service, and pagination.
+    - Implement availability logic (busy slots for a specific date).
+    - *Tests*: Unit tests for search, filtering, and availability calculation.
+    - *Verification*: `GET /api/mechanics/` returns filtered records with busy slots.
+
+- [ ] **Task 6: Basic Booking Creation**
+    - Implement `POST /api/bookings/` for clients.
+    - Calculate `end_at` based on service duration.
+    - Snapshot the price.
+    - *Tests*: Unit tests for booking creation and price snapshotting.
+    - *Verification*: Create a booking and check if `end_at` and `price` are correctly saved.
+
+- [ ] **Task 7: Concurrency & Overlap Control**
+    - Implement `transaction.atomic` and `select_for_update` on the Mechanic record.
+    - Add logic to prevent overlapping bookings for the same mechanic.
+    - Create a script `test_concurrency.py` to send 10 parallel requests for the same slot (expect 1x201 and 9x409).
+    - *Tests*: Unit tests for overlap prevention logic.
+    - *Verification*: Concurrency script results match expectations.
+
+- [ ] **Task 8: Status Transition Logic**
+    - Implement `PATCH /api/bookings/{id}/status/` with role-based transition rules.
+    - Implement `booking_events` logging for every status change within a transaction.
+    - *Tests*: Unit tests for all valid and invalid status transitions.
+    - *Verification*: Attempt invalid transition (e.g., `created` -> `completed`) and ensure it fails with 409.
+
+- [ ] **Task 9: Lists & Permissions**
+    - Implement filtered booking lists: Client sees own, Mechanic sees assigned, Admin sees all.
+    - Enforce object-level permissions (404 for unauthorized access to specific booking IDs).
+    - *Tests*: Unit tests for role-based access control and object isolation.
+    - *Verification*: Log in as Client A and try to access Client B's booking detail; should return 404.
+
+## Phase 3: Admin & Reporting
+- [ ] **Task 10: Admin Management API**
+    - Create CRUD endpoints for Services and Mechanics.
+    - Implement User Management: list users, change roles, toggle `is_active` (block).
+    - Implement Global Audit Log (Action Journal) view for `booking_events`.
+    - *Tests*: Unit tests for admin-only access and user management actions.
+    - *Verification*: Admin can block a user or change a role via API.
+
+- [ ] **Task 11: Reports & Aggregation**
+    - Implement reports for Mechanic Load (utilization) and Cancellation counts for a period.
+    - Create CSV export endpoint for report data.
+    - *Tests*: Unit tests for aggregation logic and date range filtering.
+    - *Verification*: `GET /api/reports/mechanic-load/` returns correct stats; CSV file downloads with data.
+
+## Phase 4: Frontend Development
+- [ ] **Task 12: Frontend Skeleton**
+    - Initialize Vite + React project.
+    - Setup Axios instance with JWT handling (interceptors for refresh/logout).
+    - Setup React Router.
+    - *Verification*: App renders and can make a basic request to the backend.
+
+- [ ] **Task 13: Frontend Authentication**
+    - Implement Login and Registration pages.
+    - Handle token storage and protected routes.
+    - *UI States*: Implement loading spinners and error alerts for failed attempts.
+    - *Verification*: User can log in and is redirected to the dashboard; tokens persist on refresh.
+
+- [ ] **Task 14: Mechanic Catalog & Booking Form**
+    - Create mechanic catalog with search, service filtering, and pagination.
+    - Display mechanic images and specializations.
+    - Implement booking form with date/time picker and availability check.
+    - *UI States*: Implement skeleton loaders for the list, "not found" message for empty results, and error notifications.
+    - *Verification*: Client can search for a mechanic and submit a booking.
+
+- [ ] **Task 15: Client Dashboard**
+    - List "My Bookings" with status badges.
+    - Implement "Cancel" button for eligible bookings.
+    - *UI States*: Implement loading state, "no bookings" message, and error handling for cancellation failures.
+    - *Verification*: Client sees their history and can cancel a `created` booking.
+
+- [ ] **Task 16: Mechanic Dashboard**
+    - Create schedule view for mechanics (daily bookings).
+    - Implement status update buttons (Confirm, Complete, Cancel).
+    - *UI States*: Implement loading state, "no tasks for today" message, and error handling for invalid transitions.
+    - *Verification*: Mechanic logs in, sees assigned tasks, and changes status to `confirmed`.
+
+- [ ] **Task 17: Admin Management UI**
+    - Create tables for managing Services, Mechanics, and Users.
+    - Add toggles for `is_active` and forms for editing/role changes.
+    - *UI States*: Implement loading indicators for each table and error feedback for CRUD operations.
+    - *Verification*: Admin can deactivate a mechanic or change a user role from the UI.
+
+- [ ] **Task 18: Admin Reports UI**
+    - Implement dashboard with statistics (load and cancellations) and "Download CSV" button.
+    - *UI States*: Implement loading state for charts/stats and error alerts for failed data fetching.
+    - *Verification*: Stats match the backend API data.
+
+## Phase 5: Finalization
+- [ ] **Task 19: Audit Log View**
+    - Create a component to view `booking_events` (Action Journal).
+    - *UI States*: Implement loading state, empty log message, and error handling.
+    - *Verification*: View the history of who changed the status and when.
+
+- [ ] **Task 20: Security Audit**
+    - Review JWT implementation (rotation and blacklisting).
+    - Verify role-based access control (RBAC) on all endpoints.
+    - Check for potential SQL injection or XSS vulnerabilities.
+    - *Verification*: Unauthorized requests are correctly blocked with 401/403/404.
+
+- [ ] **Task 21: Documentation & README**
+    - Update `README.md` with setup instructions and test credentials.
+    - *Verification*: A fresh install can be performed following the README steps.
+```
+
+docs/SPEC.md
+```
+# Project Specification: Car Service Booking System
+
+## Tech Stack
+- **Frontend**: React (Vite)
+- **Backend**: Django + Django REST Framework (DRF)
+- **Database**: MySQL 8
+- **Authentication**: JWT via `djangorestframework-simplejwt` with `token_blacklist` enabled.
+
+## Database Schema (6 Custom Tables)
+
+1.  **users** (Custom `AbstractUser`)
+    - `id`: BigInt (Primary Key, Auto-increment)
+    - `username`: VarChar(150) (Unique, Not Null)
+    - `password`: VarChar(128) (Not Null)
+    - `email`: VarChar(254) (Not Null)
+    - `first_name`: VarChar(150)
+    - `last_name`: VarChar(150)
+    - `role`: Enum('client', 'mechanic', 'admin') (Not Null, Default: 'client')
+    - `is_active`: Boolean (Default: True)
+    - `is_staff`: Boolean (Default: False)
+    - `date_joined`: DateTime (Not Null)
+
+2.  **services**
+    - `id`: BigInt (Primary Key, Auto-increment)
+    - `name`: VarChar(255) (Not Null)
+    - `duration_min`: Integer (Not Null, Positive)
+    - `price`: Decimal(10, 2) (Not Null, Positive)
+    - `is_active`: Boolean (Default: True)
+
+3.  **mechanics**
+    - `id`: BigInt (Primary Key, Auto-increment)
+    - `user_id`: BigInt (Foreign Key to `users`, Nullable, Unique)
+    - `name`: VarChar(255) (Not Null)
+    - `specialization`: VarChar(255) (Not Null)
+    - `bio`: Text (Nullable)
+    - `image_url`: VarChar(500) (Nullable)
+    - `is_active`: Boolean (Default: True)
+
+4.  **mechanic_services** (Many-to-Many Join Table)
+    - `id`: BigInt (Primary Key, Auto-increment)
+    - `mechanic_id`: BigInt (Foreign Key to `mechanics`, Not Null)
+    - `service_id`: BigInt (Foreign Key to `services`, Not Null)
+    - *Constraint*: Unique together (`mechanic_id`, `service_id`)
+
+5.  **bookings**
+    - `id`: BigInt (Primary Key, Auto-increment)
+    - `client_id`: BigInt (Foreign Key to `users`, Not
+
+>  
+>  
+> Model gemini/gemini-3-flash-preview has hit a token limit!  
+> Token counts below are approximate.  
+>  
+> Input tokens: ~8,329 of 1,048,576  
+> Output tokens: ~2,378 of 65,536  
+> Total tokens: ~10,707 of 1,048,576  
+> https://aider.chat/docs/troubleshooting/token-limits.html  
+> Open URL for more info? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+# aider chat started at 2026-12-04 12:38:55
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --list-models anthropic/  
+> Models which match "anthropic/":  
+> - anthropic/claude-3-7-sonnet-20250219  
+> - anthropic/claude-fable-5  
+> - anthropic/claude-fable-5-1  
+> - anthropic/claude-fable-5-2  
+> - anthropic/claude-haiku-4-5  
+> - anthropic/claude-haiku-4-5-20251001  
+> - anthropic/claude-haiku-5-5  
+> - anthropic/claude-mythos-5  
+> - anthropic/claude-mythos-5-1  
+> - anthropic/claude-mythos-5-2  
+> - anthropic/claude-mythos-preview  
+> - anthropic/claude-opus-4-5  
+> - anthropic/claude-opus-4-5-20251101  
+> - anthropic/claude-opus-4-6  
+> - anthropic/claude-opus-4-6-20260205  
+> - anthropic/claude-opus-4-7  
+> - anthropic/claude-opus-4-7-20260416  
+> - anthropic/claude-opus-4-8  
+> - anthropic/claude-opus-5  
+> - anthropic/claude-opus-5-5  
+> - anthropic/claude-sonnet-4-5  
+> - anthropic/claude-sonnet-4-5-20250929  
+> - anthropic/claude-sonnet-4-6  
+> - anthropic/claude-sonnet-5  
+> - anthropic/claude-sonnet-5-5  
+> - deepinfra/anthropic/claude-3-7-sonnet-latest  
+> - deepinfra/anthropic/claude-4-opus  
+> - deepinfra/anthropic/claude-4-sonnet  
+> - deepinfra/anthropic/claude-fable-5  
+> - deepinfra/anthropic/claude-haiku-4-5  
+> - deepinfra/anthropic/claude-opus-4-7  
+> - deepinfra/anthropic/claude-opus-4-8  
+> - deepinfra/anthropic/claude-opus-5  
+> - deepinfra/anthropic/claude-sonnet-4-6  
+> - deepinfra/anthropic/claude-sonnet-5  
+> - gmi/anthropic/claude-opus-4  
+> - gmi/anthropic/claude-opus-4.5  
+> - gmi/anthropic/claude-sonnet-4  
+> - gmi/anthropic/claude-sonnet-4.5  
+> - openrouter/anthropic/claude-fable-5.2  
+> - perplexity_orchestrator/anthropic/claude-fable-5  
+> - perplexity_orchestrator/anthropic/claude-fable-5-1  
+> - perplexity_orchestrator/anthropic/claude-fable-5-2  
+> - perplexity_orchestrator/anthropic/claude-haiku-4-5  
+> - perplexity_orchestrator/anthropic/claude-haiku-5-5  
+> - perplexity_orchestrator/anthropic/claude-opus-4-5  
+> - perplexity_orchestrator/anthropic/claude-opus-4-6  
+> - perplexity_orchestrator/anthropic/claude-opus-4-7  
+> - perplexity_orchestrator/anthropic/claude-opus-4-8  
+> - perplexity_orchestrator/anthropic/claude-opus-5  
+> - perplexity_orchestrator/anthropic/claude-opus-5-5  
+> - perplexity_orchestrator/anthropic/claude-sonnet-4-5  
+> - perplexity_orchestrator/anthropic/claude-sonnet-4-6  
+> - perplexity_orchestrator/anthropic/claude-sonnet-5  
+> - perplexity_orchestrator/anthropic/claude-sonnet-5-5  
+> - replicate/anthropic/claude-3.5-haiku  
+> - replicate/anthropic/claude-3.5-sonnet  
+> - replicate/anthropic/claude-3.7-sonnet  
+> - replicate/anthropic/claude-4-sonnet  
+> - replicate/anthropic/claude-4.5-haiku  
+> - replicate/anthropic/claude-4.5-sonnet  
+> - replicate/anthropic/claude-fable-5  
+> - replicate/anthropic/claude-fable-5.2  
+> - replicate/anthropic/claude-opus-4.6  
+> - replicate/anthropic/claude-opus-4.7  
+> - replicate/anthropic/claude-opus-5.5  
+> - replicate/anthropic/claude-sonnet-4.6  
+> - replicate/anthropic/claude-sonnet-5  
+> - vercel_ai_gateway/anthropic/claude-3-5-sonnet  
+> - vercel_ai_gateway/anthropic/claude-3-5-sonnet-20241022  
+> - vercel_ai_gateway/anthropic/claude-3-7-sonnet  
+> - vercel_ai_gateway/anthropic/claude-3-haiku  
+> - vercel_ai_gateway/anthropic/claude-3-opus  
+> - vercel_ai_gateway/anthropic/claude-3.5-haiku  
+> - vercel_ai_gateway/anthropic/claude-3.5-sonnet  
+> - vercel_ai_gateway/anthropic/claude-3.7-sonnet  
+> - vercel_ai_gateway/anthropic/claude-4-opus  
+> - vercel_ai_gateway/anthropic/claude-4-sonnet  
+> - vercel_ai_gateway/anthropic/claude-haiku-4.5  
+> - vercel_ai_gateway/anthropic/claude-opus-4  
+> - vercel_ai_gateway/anthropic/claude-opus-4.1  
+> - vercel_ai_gateway/anthropic/claude-opus-4.5  
+> - vercel_ai_gateway/anthropic/claude-opus-4.6  
+> - vercel_ai_gateway/anthropic/claude-sonnet-4  
+> - vercel_ai_gateway/anthropic/claude-sonnet-4.5  
+
+# aider chat started at 2026-12-04 12:40:09
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --message /ask ответь одним словом: работает?  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with whole edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 36 files  
+> Repo-map: using 4096 tokens, auto refresh  
+
+#### /ask ответь одним словом: работает?  
+
+#### ответь одним словом: работает?  
+> litellm.BadRequestError: AnthropicException - b'{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011ChgJk9hH9Q6R7beogrdgk"}'  
+
+# aider chat started at 2026-12-04 12:45:01
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --message /ask ответь одним словом: работает?  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with whole edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 36 files  
+> Repo-map: using 4096 tokens, auto refresh  
+
+#### /ask ответь одним словом: работает?  
+
+#### ответь одним словом: работает?  
+> litellm.BadRequestError: AnthropicException - b'{"type":"error","error":{"type":"invalid_request_error","message":"`temperature` is deprecated for this model."},"request_id":"req_011ChgK7fWjRuvT9yYrF1knq"}'  
+
+# aider chat started at 2026-12-04 12:47:05
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --message /ask ответь одним словом: работает?  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 36 files  
+> Repo-map: using 4096 tokens, auto refresh  
+
+#### /ask ответь одним словом: работает?  
+
+#### ответь одним словом: работает?  
+
+Unknown.
+
+> Tokens: 384 sent, 2 received. Cost: $0.00079 message, $0.00079 session.  
+
+# aider chat started at 2026-12-04 12:48:14
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --message-file tasks/03-backend-skeleton.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 37 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### # Каркас backend  
+#### Создай Django-проект в папке backend/ (пакет настроек config), приложения accounts, catalog, bookings.  
+#### - Настройки читают .env из корня репозитория через python-dotenv: DJANGO_SECRET_KEY, DJANGO_DEBUG, DJANGO_ALLOWED_HOSTS, DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT. Никаких значений по умолчанию для секретов.  
+#### - БД MySQL (mysqlclient), USE_TZ=True, TIME_ZONE="Asia/Almaty", подключи rest_framework, corsheaders (разрешить http://localhost:5173), django_filters.  
+#### - accounts.User на AbstractUser с полем role (client/mechanic/admin, default client) и phone. AUTH_USER_MODEL задать сразу.  
+#### - Единый формат ошибок API: {"code": "...", "detail": "..."}.  
+#### - Создай миграции. Пакеты уже установлены, requirements.txt создай для справки.  
+#### Проверка: python manage.py migrate и python manage.py check проходят.  
+> http://localhost:5173)  
+> Add URL to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Scraping http://localhost:5173)...  
+> For the best web scraping, install Playwright:
+
+/nix/store/kp6p38x6zb21n7gdlnp9nsm2aagq7sg2-python3-3.13.17/bin/python3.13 -m pip install --upgrade --upgrade-strategy only-if-needed aider-chat[playwright]
+/nix/store/kp6p38x6zb21n7gdlnp9nsm2aagq7sg2-python3-3.13.17/bin/python3.13 -m playwright install --with-deps chromium
+
+See https://aider.chat/docs/install/optional.html#enable-playwright for more info.  
+> Install playwright? (Y)es/(N)o [Yes]: n  
+> Unable to initialize playwright.  
+> An error occurred: Invalid port: '5173)'  
+> Failed to retrieve content from http://localhost:5173)  
+
+I'm creating the whole backend skeleton as new files, so nothing existing needs to be added to the chat. I made these choices:
+
+- **Settings**: `config/settings.py` loads `<repo root>/.env` with `python-dotenv`. A `get_env()` helper raises `ImproperlyConfigured` when a required variable is missing, so there are no defaults for secrets or DB credentials.
+- **User model**: `accounts.User` extends `AbstractUser` with `role` and `phone`, and uses the `users` table name from the spec. `AUTH_USER_MODEL` is set from the start.
+- **Error format**: `config/exceptions.py` is a DRF exception handler that returns `{"code": ..., "detail": ...}`. For validation errors, `detail` keeps the per-field structure so the frontend can show field messages.
+- **Migrations**: following the convention not to edit migration files by hand, I'm not writing the migration. Generate it with `makemigrations` using the command below.
+
+backend/manage.py
+```python
+<<<<<<< SEARCH
+=======
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+
+def main():
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+
+if __name__ == "__main__":
+    main()
+>>>>>>> REPLACE
+```
+
+backend/requirements.txt
+```
+<<<<<<< SEARCH
+=======
+# For reference only: packages are already installed in the environment.
+Django>=5.0
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+django-cors-headers>=4.3
+django-filter>=24.1
+mysqlclient>=2.2
+python-dotenv>=1.0
+>>>>>>> REPLACE
+```
+
+backend/config/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+=======
+"""Django settings for the Car Service Booking System."""
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+# backend/
+BASE_DIR = Path(__file__).resolve().parent.parent
+# repository root (where .env lives)
+REPO_ROOT = BASE_DIR.parent
+
+load_dotenv(REPO_ROOT / ".env")
+
+
+def get_env(name):
+    """Return a required environment variable or fail loudly (no defaults)."""
+    value = os.environ.get(name)
+    if value is None or value == "":
+        raise ImproperlyConfigured(
+            f"Required environment variable {name} is not set. "
+            f"Define it in {REPO_ROOT / '.env'}."
+        )
+    return value
+
+
+SECRET_KEY = get_env("DJANGO_SECRET_KEY")
+
+DEBUG = os.environ.get("DJANGO_DEBUG", "False").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+    if host.strip()
+]
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    # third party
+    "rest_framework",
+    "corsheaders",
+    "django_filters",
+    # local
+    "accounts",
+    "catalog",
+    "bookings",
+]
+
+MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        "NAME": get_env("DB_NAME"),
+        "USER": get_env("DB_USER"),
+        "PASSWORD": get_env("DB_PASSWORD"),
+        "HOST": get_env("DB_HOST"),
+        "PORT": get_env("DB_PORT"),
+        "OPTIONS": {
+            "charset": "utf8mb4",
+        },
+    }
+}
+
+AUTH_USER_MODEL = "accounts.User"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
+    },
+]
+
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Asia/Almaty"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# CORS
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+]
+
+# Django REST Framework
+REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+    ],
+}
+>>>>>>> REPLACE
+```
+
+backend/config/exceptions.py
+```python
+<<<<<<< SEARCH
+=======
+"""Unified API error format: {"code": "...", "detail": "..."}."""
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.http import Http404
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
+from rest_framework.views import exception_handler as drf_exception_handler
+
+
+def api_exception_handler(exc, context):
+    # Normalize Django exceptions the same way DRF does.
+    if isinstance(exc, Http404):
+        exc = NotFound()
+    elif isinstance(exc, DjangoPermissionDenied):
+        exc = PermissionDenied()
+
+    response = drf_exception_handler(exc, context)
+    if response is None:
+        # Unhandled exception: let Django produce a 500.
+        return None
+
+    if isinstance(exc, ValidationError):
+        # Keep the per-field structure so clients can display field errors.
+        code = "validation_error"
+        detail = response.data
+    elif isinstance(exc, APIException):
+        codes = exc.get_codes()
+        code = codes if isinstance(codes, str) else exc.default_code
+        detail = exc.detail if isinstance(exc.detail, str) else response.data
+        detail = str(detail) if isinstance(detail, str) else detail
+    else:
+        code = "error"
+        detail = response.data
+
+    response.data = {"code": code, "detail": detail}
+    return response
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib import admin
+from django.urls import path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/wsgi.py
+```python
+<<<<<<< SEARCH
+=======
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_wsgi_application()
+>>>>>>> REPLACE
+```
+
+backend/config/asgi.py
+```python
+<<<<<<< SEARCH
+=======
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_asgi_application()
+>>>>>>> REPLACE
+```
+
+backend/accounts/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/accounts/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class AccountsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "accounts"
+>>>>>>> REPLACE
+```
+
+backend/accounts/models.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        CLIENT = "client", "Client"
+        MECHANIC = "mechanic", "Mechanic"
+        ADMIN = "admin", "Admin"
+
+    role = models.CharField(
+        max_length=10,
+        choices=Role.choices,
+        default=Role.CLIENT,
+    )
+    phone = models.CharField(max_length=32, blank=True, default="")
+
+    class Meta:
+        db_table = "users"
+
+    def __str__(self):
+        return self.username
+>>>>>>> REPLACE
+```
+
+backend/accounts/admin.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin
+
+from .models import User
+
+
+@admin.register(User)
+class CustomUserAdmin(UserAdmin):
+    fieldsets = UserAdmin.fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    add_fieldsets = UserAdmin.add_fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    list_display = UserAdmin.list_display + ("role",)
+    list_filter = UserAdmin.list_filter + ("role",)
+>>>>>>> REPLACE
+```
+
+backend/accounts/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/catalog/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/catalog/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class CatalogConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "catalog"
+>>>>>>> REPLACE
+```
+
+backend/catalog/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Models (Service, Mechanic, MechanicService) are added in a later task.
+>>>>>>> REPLACE
+```
+
+backend/catalog/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/bookings/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/bookings/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class BookingsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "bookings"
+>>>>>>> REPLACE
+```
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Models (Booking, BookingEvent) are added in a later task.
+>>>>>>> REPLACE
+```
+
+backend/bookings/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+Make sure the root `.env` defines `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` and `DB_PORT`. If `.env.example` doesn't list them yet, add it to the chat and I'll update it.
+
+```bash
+cd backend && python manage.py makemigrations accounts
+cd backend && python manage.py migrate
+cd backend && python manage.py check
+```
+
+> Tokens: 6.7k sent, 2.4k received. Cost: $0.04 message, $0.04 session.  
+> .env.example  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`.env.example` already defines every variable the new settings read (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), so it needs no edits and I'm proposing no SEARCH/REPLACE blocks. No other files need to be added to the chat for this task.
+
+Before running the checks, make sure your real `.env` exists in the repo root. Replace `DJANGO_SECRET_KEY` and `DB_PASSWORD` (still `change-me` in the example) with real values. The MySQL database and user from `DB_NAME` and `DB_USER` must also exist.
+
+```bash
+cp -n .env.example .env
+cd backend && python manage.py makemigrations accounts && python manage.py migrate
+cd backend && python manage.py check
+```
+
+> Tokens: 9.2k sent, 181 received. Cost: $0.02 message, $0.06 session.  
+> cp -n .env.example .env                                                           
+cd backend && python manage.py makemigrations accounts && python manage.py migrate
+cd backend && python manage.py check  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Running cp -n .env.example .env  
+> Running cd backend && python manage.py makemigrations accounts && python manage.py migrate  
+> Running cd backend && python manage.py check  
+> Add command output to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Added 76 lines of output to the chat.  
+
+# aider chat started at 2026-12-04 13:26:20
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --message-file tasks/03-backend-skeleton.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 37 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### # Каркас backend  
+#### Создай Django-проект в папке backend/ (пакет настроек config), приложения accounts, catalog, bookings.  
+#### - Настройки читают .env из корня репозитория через python-dotenv: DJANGO_SECRET_KEY, DJANGO_DEBUG, DJANGO_ALLOWED_HOSTS, DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT. Никаких значений по умолчанию для секретов.  
+#### - БД MySQL (mysqlclient), USE_TZ=True, TIME_ZONE="Asia/Almaty", подключи rest_framework, corsheaders (разрешить http://localhost:5173), django_filters.  
+#### - accounts.User на AbstractUser с полем role (client/mechanic/admin, default client) и phone. AUTH_USER_MODEL задать сразу.  
+#### - Единый формат ошибок API: {"code": "...", "detail": "..."}.  
+#### - Создай миграции. Пакеты уже установлены, requirements.txt создай для справки.  
+#### Проверка: python manage.py migrate и python manage.py check проходят.  
+> http://localhost:5173)  
+
+# aider chat started at 2026-12-04 13:27:24
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --message-file tasks/03-backend-skeleton.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 37 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### # Каркас backend  
+#### Создай Django-проект в папке backend/ (пакет настроек config), приложения accounts, catalog, bookings.  
+#### - Настройки читают .env из корня репозитория через python-dotenv: DJANGO_SECRET_KEY, DJANGO_DEBUG, DJANGO_ALLOWED_HOSTS, DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT. Никаких значений по умолчанию для секретов.  
+#### - БД MySQL (mysqlclient), USE_TZ=True, TIME_ZONE="Asia/Almaty", подключи rest_framework, corsheaders (разрешить http://localhost:5173), django_filters.  
+#### - accounts.User на AbstractUser с полем role (client/mechanic/admin, default client) и phone. AUTH_USER_MODEL задать сразу.  
+#### - Единый формат ошибок API: {"code": "...", "detail": "..."}.  
+#### - Создай миграции. Пакеты уже установлены, requirements.txt создай для справки.  
+#### Проверка: python manage.py migrate и python manage.py check проходят.  
+
+I'll create the Django project in `backend/` with the `config` settings package and the `accounts`, `catalog` and `bookings` apps. All of these are new files, so nothing existing needs to change.
+
+- **Settings**: `config/settings.py` loads `.env` from the repo root with python-dotenv. `DJANGO_SECRET_KEY` and all `DB_*` values are required and have no defaults; a missing one raises `ImproperlyConfigured`.
+- **User model**: `accounts.User` extends `AbstractUser` with `role` and `phone`, and `AUTH_USER_MODEL` is set from the start. It uses `db_table = "users"` to match the spec.
+- **Error format**: `config/exceptions.py` is a DRF exception handler that returns `{"code": "...", "detail": "..."}`. For validation errors, `detail` holds the field errors.
+- **Migrations**: I did not write them by hand, per the conventions. Generate them with the commands below.
+- **`.env.example`**: it already exists and isn't in the chat, so I haven't touched it. Make sure it lists `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` and `DB_PORT`. If it doesn't, add it to the chat and I'll update it.
+
+backend/manage.py
+```python
+<<<<<<< SEARCH
+=======
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+
+def main():
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+
+if __name__ == "__main__":
+    main()
+>>>>>>> REPLACE
+```
+
+backend/requirements.txt
+```
+<<<<<<< SEARCH
+=======
+Django
+djangorestframework
+djangorestframework-simplejwt
+django-cors-headers
+django-filter
+mysqlclient
+python-dotenv
+>>>>>>> REPLACE
+```
+
+backend/config/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+# Project settings package.
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+=======
+"""Django settings for the Car Service Booking System."""
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+# backend/
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# The .env file lives in the repository root (one level above backend/).
+load_dotenv(BASE_DIR.parent / ".env")
+
+
+def env(name):
+    """Return a required environment variable or fail loudly (no defaults)."""
+    try:
+        return os.environ[name]
+    except KeyError:
+        raise ImproperlyConfigured(
+            f"Environment variable {name} is not set. Check your .env file."
+        ) from None
+
+
+def env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def env_list(name):
+    return [
+        item.strip()
+        for item in os.environ.get(name, "").split(",")
+        if item.strip()
+    ]
+
+
+SECRET_KEY = env("DJANGO_SECRET_KEY")
+
+DEBUG = env_bool("DJANGO_DEBUG", False)
+
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS")
+
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    # Third-party
+    "rest_framework",
+    "corsheaders",
+    "django_filters",
+    # Local
+    "accounts",
+    "catalog",
+    "bookings",
+]
+
+MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        "NAME": env("DB_NAME"),
+        "USER": env("DB_USER"),
+        "PASSWORD": env("DB_PASSWORD"),
+        "HOST": env("DB_HOST"),
+        "PORT": env("DB_PORT"),
+        "OPTIONS": {
+            "charset": "utf8mb4",
+        },
+    }
+}
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+AUTH_USER_MODEL = "accounts.User"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Asia/Almaty"
+USE_I18N = True
+USE_TZ = True
+
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+]
+
+
+REST_FRAMEWORK = {
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+    ],
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+}
+>>>>>>> REPLACE
+```
+
+backend/config/exceptions.py
+```python
+<<<<<<< SEARCH
+=======
+"""Unified API error format: {"code": "...", "detail": "..."}."""
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.http import Http404
+from rest_framework import exceptions
+from rest_framework.views import exception_handler
+
+
+def _error_code(exc):
+    if isinstance(exc, exceptions.ValidationError):
+        return "validation_error"
+    if isinstance(exc, exceptions.APIException):
+        codes = exc.get_codes()
+        return codes if isinstance(codes, str) else exc.default_code
+    if isinstance(exc, Http404):
+        return "not_found"
+    if isinstance(exc, DjangoPermissionDenied):
+        return "permission_denied"
+    return "error"
+
+
+def api_exception_handler(exc, context):
+    response = exception_handler(exc, context)
+    if response is None:
+        # Unhandled exception: let Django produce the 500 response.
+        return None
+
+    if isinstance(exc, exceptions.ValidationError):
+        # Keep the field-level structure of validation errors.
+        detail = response.data
+    elif isinstance(response.data, dict) and "detail" in response.data:
+        detail = str(response.data["detail"])
+    else:
+        detail = response.data
+
+    response.data = {
+        "code": _error_code(exc),
+        "detail": detail,
+    }
+    return response
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib import admin
+from django.urls import path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/wsgi.py
+```python
+<<<<<<< SEARCH
+=======
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_wsgi_application()
+>>>>>>> REPLACE
+```
+
+backend/config/asgi.py
+```python
+<<<<<<< SEARCH
+=======
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_asgi_application()
+>>>>>>> REPLACE
+```
+
+backend/accounts/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+# accounts app.
+>>>>>>> REPLACE
+```
+
+backend/accounts/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class AccountsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "accounts"
+>>>>>>> REPLACE
+```
+
+backend/accounts/models.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        CLIENT = "client", "Client"
+        MECHANIC = "mechanic", "Mechanic"
+        ADMIN = "admin", "Admin"
+
+    role = models.CharField(
+        max_length=20,
+        choices=Role.choices,
+        default=Role.CLIENT,
+    )
+    phone = models.CharField(max_length=32, blank=True, default="")
+
+    class Meta:
+        db_table = "users"
+
+    def __str__(self):
+        return self.username
+>>>>>>> REPLACE
+```
+
+backend/accounts/admin.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin
+
+from .models import User
+
+
+@admin.register(User)
+class CustomUserAdmin(UserAdmin):
+    fieldsets = UserAdmin.fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    add_fieldsets = UserAdmin.add_fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    list_display = ("username", "email", "role", "is_active", "is_staff")
+    list_filter = UserAdmin.list_filter + ("role",)
+>>>>>>> REPLACE
+```
+
+backend/catalog/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+# catalog app.
+>>>>>>> REPLACE
+```
+
+backend/catalog/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class CatalogConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "catalog"
+>>>>>>> REPLACE
+```
+
+backend/catalog/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Models (Service, Mechanic, MechanicService) are added in a later task.
+>>>>>>> REPLACE
+```
+
+backend/bookings/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+# bookings app.
+>>>>>>> REPLACE
+```
+
+backend/bookings/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class BookingsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "bookings"
+>>>>>>> REPLACE
+```
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Models (Booking, BookingEvent) are added in a later task.
+>>>>>>> REPLACE
+```
+
+Generate the migrations, then run the checks (make sure `.env` exists in the repo root and the MySQL database is reachable):
+
+```bash
+python backend/manage.py makemigrations accounts catalog bookings
+python backend/manage.py migrate
+python backend/manage.py check
+```
+
+> Tokens: 6.7k sent, 2.4k received. Cost: $0.04 message, $0.04 session.  
+> .env.example  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`.env.example` already lists every variable the new settings read, so it needs no changes:
+
+- `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` and `DJANGO_ALLOWED_HOSTS` are there. `DJANGO_DEBUG=1` is parsed as true by `env_bool`.
+- `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` and `DB_PORT` are there.
+- `JWT_SIGNING_KEY` and `VITE_API_URL` are for later tasks, and the settings ignore them for now.
+
+No other files need to be added to the chat for this task.
+
+Make sure a real `.env` exists in the repo root with `DJANGO_SECRET_KEY` and `DB_PASSWORD` set to real values instead of `change-me`. Then run the migrations and the check from the previous step.
+
+```bash
+cp -n .env.example .env
+python backend/manage.py migrate
+python backend/manage.py check
+```
+
+> Tokens: 9.2k sent, 195 received. Cost: $0.02 message, $0.06 session.  
+> cp -n .env.example .env         
+python backend/manage.py migrate
+python backend/manage.py check  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Running cp -n .env.example .env  
+> Running python backend/manage.py migrate  
+> Running python backend/manage.py check  
+> Add command output to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Added 76 lines of output to the chat.  
+
+# aider chat started at 2026-12-04 13:30:50
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 37 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tasks/03-backend-skeleton.md, но НЕ через django-admin и НЕ через shell-команды: создай все файлы напрямую правками — backend/manage.py, backend/config/__init__.py, settings.py, urls.py, wsgi.py, asgi.py, и приложения backend/accounts, backend/catalog, backend/bookings (apps.py, models.py, views.py, admin.py, migrations/__init__.py). Миграции не создавай, я запущу makemigrations сам.  
+> tasks/03-backend-skeleton.md  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+I'm creating every file directly as a new file, with no `django-admin` and no migrations. The key points:
+
+- **Settings:** `settings.py` loads `.env` from the repo root with `python-dotenv`. Secrets and DB values have no defaults and raise `ImproperlyConfigured` if missing. `DJANGO_DEBUG` defaults to off and `DJANGO_ALLOWED_HOSTS` defaults to empty, since neither is a secret.
+- **Error format:** `config/exceptions.py` is a DRF exception handler that returns `{"code": "...", "detail": "..."}`. Validation errors also carry a field-level `errors` object.
+- **User model:** `accounts.User` extends `AbstractUser` with `role` and `phone`, uses table `users` (per the spec), and `AUTH_USER_MODEL` is set from the start.
+- **Apps:** `catalog` and `bookings` are empty skeletons; their models come in the next task.
+- **JWT:** I did not wire up simplejwt or `token_blacklist`, because that belongs to the auth task.
+
+backend/manage.py
+```python
+<<<<<<< SEARCH
+=======
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+
+def main():
+    """Run administrative tasks."""
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable? Did you "
+            "forget to activate a virtual environment?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+
+if __name__ == "__main__":
+    main()
+>>>>>>> REPLACE
+```
+
+backend/requirements.txt
+```
+<<<<<<< SEARCH
+=======
+Django
+djangorestframework
+djangorestframework-simplejwt
+django-cors-headers
+django-filter
+mysqlclient
+python-dotenv
+>>>>>>> REPLACE
+```
+
+backend/config/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+=======
+"""
+Django settings for the Car Service Booking System.
+
+All configuration is read from the `.env` file in the repository root.
+Secrets have no default values: a missing variable fails fast at startup.
+"""
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+# backend/config/settings.py -> backend/ -> repository root
+BASE_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = BASE_DIR.parent
+
+load_dotenv(ROOT_DIR / ".env")
+
+
+def get_env(name, *, allow_empty=False):
+    """Return a required environment variable or fail with a clear error."""
+    value = os.environ.get(name)
+    if value is None or (value == "" and not allow_empty):
+        raise ImproperlyConfigured(
+            f"Environment variable {name} is required. Set it in {ROOT_DIR / '.env'}."
+        )
+    return value
+
+
+# --- Core ---------------------------------------------------------------
+
+SECRET_KEY = get_env("DJANGO_SECRET_KEY")
+
+DEBUG = os.environ.get("DJANGO_DEBUG", "False").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+    if host.strip()
+]
+
+# --- Applications -------------------------------------------------------
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    # Third party
+    "rest_framework",
+    "corsheaders",
+    "django_filters",
+    # Local
+    "accounts",
+    "catalog",
+    "bookings",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+# --- Database (MySQL) ---------------------------------------------------
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.mysql",
+        "NAME": get_env("DB_NAME"),
+        "USER": get_env("DB_USER"),
+        "PASSWORD": get_env("DB_PASSWORD", allow_empty=True),
+        "HOST": get_env("DB_HOST"),
+        "PORT": get_env("DB_PORT"),
+        "OPTIONS": {
+            "charset": "utf8mb4",
+        },
+    }
+}
+
+# --- Auth ---------------------------------------------------------------
+
+AUTH_USER_MODEL = "accounts.User"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# --- Internationalization ----------------------------------------------
+
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Asia/Almaty"
+USE_I18N = True
+USE_TZ = True
+
+# --- Static files -------------------------------------------------------
+
+STATIC_URL = "static/"
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- CORS ---------------------------------------------------------------
+
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+]
+
+# --- Django REST Framework ---------------------------------------------
+
+REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 10,
+}
+>>>>>>> REPLACE
+```
+
+backend/config/exceptions.py
+```python
+<<<<<<< SEARCH
+=======
+"""Unified API error format: {"code": "...", "detail": "..."}."""
+from rest_framework import exceptions
+from rest_framework.views import exception_handler
+
+STATUS_CODES = {
+    400: "bad_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    406: "not_acceptable",
+    409: "conflict",
+    415: "unsupported_media_type",
+    429: "throttled",
+}
+
+
+def api_exception_handler(exc, context):
+    """Wrap DRF's default handler and normalize the response body.
+
+    Validation errors keep field-level messages under the extra ``errors`` key.
+    """
+    response = exception_handler(exc, context)
+    if response is None:
+        return None
+
+    status_code = response.status_code
+    fallback_code = STATUS_CODES.get(status_code, "error")
+
+    if isinstance(exc, exceptions.ValidationError):
+        response.data = {
+            "code": "validation_error",
+            "detail": "Invalid input.",
+            "errors": response.data,
+        }
+        return response
+
+    code = fallback_code
+    if isinstance(exc, exceptions.APIException):
+        exc_code = exc.get_codes()
+        if isinstance(exc_code, str):
+            code = exc_code
+
+    data = response.data
+    if isinstance(data, dict) and "detail" in data:
+        detail = data["detail"]
+    else:
+        detail = data
+    if not isinstance(detail, str):
+        detail = str(detail)
+
+    response.data = {"code": code, "detail": detail}
+    return response
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+=======
+"""Root URL configuration."""
+from django.contrib import admin
+from django.urls import path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/wsgi.py
+```python
+<<<<<<< SEARCH
+=======
+"""WSGI config for the config project."""
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_wsgi_application()
+>>>>>>> REPLACE
+```
+
+backend/config/asgi.py
+```python
+<<<<<<< SEARCH
+=======
+"""ASGI config for the config project."""
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+application = get_asgi_application()
+>>>>>>> REPLACE
+```
+
+backend/accounts/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/accounts/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class AccountsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "accounts"
+>>>>>>> REPLACE
+```
+
+backend/accounts/models.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        CLIENT = "client", "Client"
+        MECHANIC = "mechanic", "Mechanic"
+        ADMIN = "admin", "Admin"
+
+    role = models.CharField(
+        max_length=20,
+        choices=Role.choices,
+        default=Role.CLIENT,
+    )
+    phone = models.CharField(max_length=32, blank=True, default="")
+
+    class Meta:
+        db_table = "users"
+
+    def __str__(self):
+        return self.username
+>>>>>>> REPLACE
+```
+
+backend/accounts/views.py
+```python
+<<<<<<< SEARCH
+=======
+# API views for accounts (auth, profile) will be added in the auth task.
+>>>>>>> REPLACE
+```
+
+backend/accounts/admin.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+
+from .models import User
+
+
+@admin.register(User)
+class UserAdmin(DjangoUserAdmin):
+    fieldsets = DjangoUserAdmin.fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    add_fieldsets = DjangoUserAdmin.add_fieldsets + (
+        ("Profile", {"fields": ("role", "phone")}),
+    )
+    list_display = ("username", "email", "role", "is_active", "is_staff")
+    list_filter = DjangoUserAdmin.list_filter + ("role",)
+>>>>>>> REPLACE
+```
+
+backend/accounts/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/catalog/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/catalog/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class CatalogConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "catalog"
+>>>>>>> REPLACE
+```
+
+backend/catalog/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Service, Mechanic and MechanicService models will be added in the models task.
+>>>>>>> REPLACE
+```
+
+backend/catalog/views.py
+```python
+<<<<<<< SEARCH
+=======
+# Catalog API views will be added in the catalog API task.
+>>>>>>> REPLACE
+```
+
+backend/catalog/admin.py
+```python
+<<<<<<< SEARCH
+=======
+# Admin registrations will be added together with the catalog models.
+>>>>>>> REPLACE
+```
+
+backend/catalog/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/bookings/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+backend/bookings/apps.py
+```python
+<<<<<<< SEARCH
+=======
+from django.apps import AppConfig
+
+
+class BookingsConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "bookings"
+>>>>>>> REPLACE
+```
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+=======
+# Booking and BookingEvent models will be added in the models task.
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+=======
+# Booking API views will be added in the booking tasks.
+>>>>>>> REPLACE
+```
+
+backend/bookings/admin.py
+```python
+<<<<<<< SEARCH
+=======
+# Admin registrations will be added together with the booking models.
+>>>>>>> REPLACE
+```
+
+backend/bookings/migrations/__init__.py
+```python
+<<<<<<< SEARCH
+=======
+>>>>>>> REPLACE
+```
+
+Once the files are in place, run the following. Only `accounts` has a model, so I named it explicitly in `makemigrations`.
+
+```bash
+python backend/manage.py makemigrations accounts
+python backend/manage.py migrate
+python backend/manage.py check
+```
+
+`backend/requirements.txt` lists package names without versions because I don't know your installed versions. You can pin them later with `pip freeze`.
+
+> Tokens: 6.8k sent, 2.7k received. Cost: $0.04 message, $0.04 session.  
+> backend/manage.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/requirements.txt  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/settings.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/exceptions.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/urls.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/wsgi.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/asgi.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/apps.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/models.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/admin.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/migrations/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/apps.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/models.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/admin.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/migrations/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/apps.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/models.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/admin.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/migrations/__init__.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> list index out of range  
+> Commit 8b75190 feat: add Django backend skeleton with settings, apps, and user model  
+> python backend/manage.py makemigrations accounts
+python backend/manage.py migrate                
+python backend/manage.py check  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Running python backend/manage.py makemigrations accounts  
+> Running python backend/manage.py migrate  
+> Running python backend/manage.py check  
+> Add command output to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+> Added 100 lines of output to the chat.  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  

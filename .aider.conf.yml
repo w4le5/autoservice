@@ -5,3 +5,4 @@ env-file: .env
 auto-commits: true
 model: anthropic/claude-sonnet-5-5
 weak-model: anthropic/claude-haiku-5-5
+detect-urls: false
