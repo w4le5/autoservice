@@ -20,3 +20,4 @@
     2. **Empty**: Message when no data is returned.
     3. **Error**: User-friendly error message.
 - **API**: Use a centralized Axios instance or similar for JWT handling.
+- Создавай файлы правками, а не через django-admin, npm create и другие shell-генераторы. Не запускай migrate/check сам — это делаю я.
