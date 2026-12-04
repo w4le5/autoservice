@@ -4878,3 +4878,881 @@ cd backend && python manage.py test accounts
 > Running cd backend && python manage.py test accounts  
 > Add command output to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
 > Added 31 lines of output to the chat.  
+
+# aider chat started at 2026-12-04 13:39:36
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/04-auth.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 64 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added tasks/04-auth.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tasks/04-auth.md  
+
+To implement the JWT auth task I need to edit these existing files, so please add them to the chat:
+
+- `backend/accounts/views.py`: register, login, refresh, logout and me views.
+- `backend/config/settings.py`: `REST_FRAMEWORK` auth classes, `SIMPLE_JWT` (15 min access, 7 day refresh, rotation and blacklist), and `rest_framework_simplejwt.token_blacklist` in `INSTALLED_APPS`.
+- `backend/config/urls.py`: include the `accounts` URLs under `/api/auth/`.
+- `backend/requirements.txt`: only if `djangorestframework-simplejwt` isn't already listed. Please add it so I can check.
+
+I'll create these new files myself, so you don't need to add them:
+- `backend/accounts/serializers.py`
+- `backend/accounts/permissions.py`
+- `backend/accounts/urls.py`
+- `backend/accounts/tests.py`
+
+Once you've added the files, I'll write the edits.
+
+> Tokens: 7.1k sent, 203 received. Cost: $0.02 message, $0.02 session.  
+> backend/accounts/views.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: y  
+> backend/config/settings.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: y  
+> backend/config/urls.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: y  
+> backend/requirements.txt  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: y  
+
+I'll implement JWT auth with SimpleJWT: register, login, refresh, logout and me endpoints, the three role permission classes, and the tests from the task.
+
+- **Role claim:** a custom login serializer adds only `role` to the token. The permission classes check `request.user.role` from the database, so a role change takes effect without waiting for a new token.
+- **Register:** the serializer has no `role` field, so a `role` in the request body is ignored and the user is always created as `client`.
+- **Blocked users:** `authenticate()` rejects `is_active=False` users, so login returns 401.
+- **Logout:** the refresh token must belong to `request.user`, otherwise it returns 400.
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+import os
+from pathlib import Path
+=======
+import os
+from datetime import timedelta
+from pathlib import Path
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "rest_framework",
+    "corsheaders",
+=======
+    "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "corsheaders",
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+=======
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "PAGE_SIZE": 10,
+}
+=======
+    "PAGE_SIZE": 10,
+}
+
+# --- JWT (SimpleJWT) ----------------------------------------------------
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from django.urls import path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+]
+=======
+from django.urls import include, path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+]
+>>>>>>> REPLACE
+```
+
+backend/accounts/permissions.py
+```python
+<<<<<<< SEARCH
+=======
+"""Role-based permission classes.
+
+The role is always read from `request.user` (the database), never from the
+token payload, so a role change or a block takes effect immediately.
+"""
+from rest_framework.permissions import BasePermission
+
+from .models import User
+
+
+class HasRole(BasePermission):
+    """Allow access only to authenticated users with `required_role`."""
+
+    required_role = None
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and user.is_active
+            and user.role == self.required_role
+        )
+
+
+class IsClient(HasRole):
+    required_role = User.Role.CLIENT
+
+
+class IsMechanic(HasRole):
+    required_role = User.Role.MECHANIC
+
+
+class IsAdminRole(HasRole):
+    required_role = User.Role.ADMIN
+>>>>>>> REPLACE
+```
+
+backend/accounts/serializers.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
+User = get_user_model()
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    """Public registration. `role` is not a field, so it is always ignored."""
+
+    password = serializers.CharField(
+        write_only=True, style={"input_type": "password"}
+    )
+
+    class Meta:
+        model = User
+        fields = ("id", "username", "email", "password", "first_name", "last_name")
+        read_only_fields = ("id",)
+        extra_kwargs = {
+            "email": {"required": True, "allow_blank": False},
+            "first_name": {"required": False},
+            "last_name": {"required": False},
+        }
+
+    def validate(self, attrs):
+        candidate = User(
+            username=attrs.get("username", ""),
+            email=attrs.get("email", ""),
+            first_name=attrs.get("first_name", ""),
+            last_name=attrs.get("last_name", ""),
+        )
+        try:
+            validate_password(attrs["password"], user=candidate)
+        except Exception as exc:  # django ValidationError -> DRF format
+            raise serializers.ValidationError(
+                {"password": list(getattr(exc, "messages", [str(exc)]))}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(role=User.Role.CLIENT, **validated_data)
+
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = (
+            "id",
+            "username",
+            "email",
+            "first_name",
+            "last_name",
+            "role",
+            "is_active",
+            "date_joined",
+        )
+        read_only_fields = fields
+
+
+class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Login serializer that adds only the `role` claim to the token."""
+
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token["role"] = user.role
+        return token
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+>>>>>>> REPLACE
+```
+
+backend/accounts/views.py
+```python
+<<<<<<< SEARCH
+# API views for accounts (auth, profile) will be added in the auth task.
+=======
+from rest_framework import permissions, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import CreateAPIView
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .serializers import (
+    LogoutSerializer,
+    RegisterSerializer,
+    RoleTokenObtainPairSerializer,
+    UserSerializer,
+)
+
+
+class RegisterView(CreateAPIView):
+    """Public registration; the created user always has the client role."""
+
+    serializer_class = RegisterSerializer
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+
+class LoginView(TokenObtainPairView):
+    """Obtain access/refresh tokens. Inactive users cannot log in (401)."""
+
+    serializer_class = RoleTokenObtainPairSerializer
+
+
+class LogoutView(APIView):
+    """Blacklist the supplied refresh token."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            token = RefreshToken(serializer.validated_data["refresh"])
+            owner_id = token.get(jwt_settings.USER_ID_CLAIM)
+            if str(owner_id) != str(request.user.pk):
+                raise ValidationError({"refresh": "Invalid token."})
+            token.blacklist()
+        except TokenError:
+            raise ValidationError({"refresh": "Invalid or expired token."})
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MeView(APIView):
+    """Profile of the current user."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        return Response(UserSerializer(request.user).data)
+>>>>>>> REPLACE
+```
+
+backend/accounts/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
+
+from .views import LoginView, LogoutView, MeView, RegisterView
+
+urlpatterns = [
+    path("register/", RegisterView.as_view(), name="auth-register"),
+    path("login/", LoginView.as_view(), name="auth-login"),
+    path("refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
+    path("logout/", LogoutView.as_view(), name="auth-logout"),
+    path("me/", MeView.as_view(), name="auth-me"),
+]
+>>>>>>> REPLACE
+```
+
+backend/accounts/tests.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
+
+User = get_user_model()
+
+PASSWORD = "Str0ng-Pass-123"
+
+
+class AuthTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice", email="alice@example.com", password=PASSWORD
+        )
+
+    def _login(self, username="alice", password=PASSWORD):
+        return self.client.post(
+            reverse("auth-login"),
+            {"username": username, "password": password},
+            format="json",
+        )
+
+    def test_register_ignores_role_and_creates_client(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            {
+                "username": "mallory",
+                "email": "mallory@example.com",
+                "password": PASSWORD,
+                "role": "admin",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn("password", response.data)
+        created = User.objects.get(username="mallory")
+        self.assertEqual(created.role, User.Role.CLIENT)
+        self.assertFalse(created.is_staff)
+
+    def test_register_duplicate_username_returns_400(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            {"username": "alice", "email": "x@example.com", "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_login_returns_tokens_with_role_claim(self):
+        response = self._login()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", response.data)
+        self.assertIn("refresh", response.data)
+        self.assertEqual(AccessToken(response.data["access"])["role"], "client")
+
+    def test_login_invalid_credentials_returns_401(self):
+        response = self._login(password="wrong")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_blocked_user_cannot_login(self):
+        self.user.is_active = False
+        self.user.save()
+        response = self._login()
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_logout_blacklists_refresh(self):
+        tokens = self._login().data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        response = self.client.post(
+            reverse("auth-logout"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.credentials()
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_old_refresh_does_not_work_after_rotation(self):
+        old_refresh = self._login().data["refresh"]
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(response.data["refresh"], old_refresh)
+
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_me_without_token_returns_401(self):
+        response = self.client.get(reverse("auth-me"))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_me_returns_current_user(self):
+        access = self._login().data["access"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        response = self.client.get(reverse("auth-me"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "alice")
+        self.assertEqual(response.data["role"], "client")
+>>>>>>> REPLACE
+```
+
+`djangorestframework-simplejwt` is already in `requirements.txt`, so I made no changes there. Per your conventions I did not run `migrate` or `check`. The `token_blacklist` app adds its own migrations, so you'll need to run `migrate` before the tests. You can then run the tests:
+
+```bash
+cd backend && python manage.py test accounts
+```
+
+> Tokens: 8.3k sent, 2.6k received. Cost: $0.04 message, $0.06 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+No further files are needed, and `backend/manage.py` needs no changes for this task. It already sets `DJANGO_SETTINGS_MODULE=config.settings`, which is all `python manage.py test accounts` requires.
+
+The edits from my previous reply cover the whole task: the settings, URLs, views, serializers, permissions and tests. Please apply them as they are. Then run `migrate` yourself, since `token_blacklist` adds its own tables, and run the accounts tests.
+
+> Tokens: 11k sent, 98 received. Cost: $0.02 message, $0.08 session.  
+
+#### Правки из прошлого ответа не применились. Повтори их все полностью сейчас, включая новые файлы serializers.py, permissions.py и tests.py.  
+
+Below are all the edits again, including the new files `serializers.py`, `permissions.py`, `urls.py` and `tests.py`. I made one small fix: `RegisterSerializer.validate` now catches Django's `ValidationError` specifically instead of a bare `Exception`.
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+import os
+from pathlib import Path
+=======
+import os
+from datetime import timedelta
+from pathlib import Path
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "rest_framework",
+    "corsheaders",
+=======
+    "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "corsheaders",
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+=======
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+>>>>>>> REPLACE
+```
+
+backend/config/settings.py
+```python
+<<<<<<< SEARCH
+    "PAGE_SIZE": 10,
+}
+=======
+    "PAGE_SIZE": 10,
+}
+
+# --- JWT (SimpleJWT) ----------------------------------------------------
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from django.urls import path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+]
+=======
+from django.urls import include, path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+]
+>>>>>>> REPLACE
+```
+
+backend/accounts/permissions.py
+```python
+<<<<<<< SEARCH
+=======
+"""Role-based permission classes.
+
+The role is always read from `request.user` (the database), never from the
+token payload, so a role change or a block takes effect immediately.
+"""
+from rest_framework.permissions import BasePermission
+
+from .models import User
+
+
+class HasRole(BasePermission):
+    """Allow access only to authenticated users with `required_role`."""
+
+    required_role = None
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and user.is_active
+            and user.role == self.required_role
+        )
+
+
+class IsClient(HasRole):
+    required_role = User.Role.CLIENT
+
+
+class IsMechanic(HasRole):
+    required_role = User.Role.MECHANIC
+
+
+class IsAdminRole(HasRole):
+    required_role = User.Role.ADMIN
+>>>>>>> REPLACE
+```
+
+backend/accounts/serializers.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
+User = get_user_model()
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    """Public registration. `role` is not a field, so it is always ignored."""
+
+    password = serializers.CharField(
+        write_only=True, style={"input_type": "password"}
+    )
+
+    class Meta:
+        model = User
+        fields = ("id", "username", "email", "password", "first_name", "last_name")
+        read_only_fields = ("id",)
+        extra_kwargs = {
+            "email": {"required": True, "allow_blank": False},
+            "first_name": {"required": False},
+            "last_name": {"required": False},
+        }
+
+    def validate(self, attrs):
+        candidate = User(
+            username=attrs.get("username", ""),
+            email=attrs.get("email", ""),
+            first_name=attrs.get("first_name", ""),
+            last_name=attrs.get("last_name", ""),
+        )
+        try:
+            validate_password(attrs["password"], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)})
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(role=User.Role.CLIENT, **validated_data)
+
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = (
+            "id",
+            "username",
+            "email",
+            "first_name",
+            "last_name",
+            "role",
+            "is_active",
+            "date_joined",
+        )
+        read_only_fields = fields
+
+
+class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Login serializer that adds only the `role` claim to the token."""
+
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token["role"] = user.role
+        return token
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+>>>>>>> REPLACE
+```
+
+backend/accounts/views.py
+```python
+<<<<<<< SEARCH
+# API views for accounts (auth, profile) will be added in the auth task.
+=======
+from rest_framework import permissions, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import CreateAPIView
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .serializers import (
+    LogoutSerializer,
+    RegisterSerializer,
+    RoleTokenObtainPairSerializer,
+    UserSerializer,
+)
+
+
+class RegisterView(CreateAPIView):
+    """Public registration; the created user always has the client role."""
+
+    serializer_class = RegisterSerializer
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+
+class LoginView(TokenObtainPairView):
+    """Obtain access/refresh tokens. Inactive users cannot log in (401)."""
+
+    serializer_class = RoleTokenObtainPairSerializer
+
+
+class LogoutView(APIView):
+    """Blacklist the supplied refresh token."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            token = RefreshToken(serializer.validated_data["refresh"])
+            owner_id = token.get(jwt_settings.USER_ID_CLAIM)
+            if str(owner_id) != str(request.user.pk):
+                raise ValidationError({"refresh": "Invalid token."})
+            token.blacklist()
+        except TokenError:
+            raise ValidationError({"refresh": "Invalid or expired token."})
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MeView(APIView):
+    """Profile of the current user."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        return Response(UserSerializer(request.user).data)
+>>>>>>> REPLACE
+```
+
+backend/accounts/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
+
+from .views import LoginView, LogoutView, MeView, RegisterView
+
+urlpatterns = [
+    path("register/", RegisterView.as_view(), name="auth-register"),
+    path("login/", LoginView.as_view(), name="auth-login"),
+    path("refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
+    path("logout/", LogoutView.as_view(), name="auth-logout"),
+    path("me/", MeView.as_view(), name="auth-me"),
+]
+>>>>>>> REPLACE
+```
+
+backend/accounts/tests.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
+
+User = get_user_model()
+
+PASSWORD = "Str0ng-Pass-123"
+
+
+class AuthTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice", email="alice@example.com", password=PASSWORD
+        )
+
+    def _login(self, username="alice", password=PASSWORD):
+        return self.client.post(
+            reverse("auth-login"),
+            {"username": username, "password": password},
+            format="json",
+        )
+
+    def test_register_ignores_role_and_creates_client(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            {
+                "username": "mallory",
+                "email": "mallory@example.com",
+                "password": PASSWORD,
+                "role": "admin",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn("password", response.data)
+        created = User.objects.get(username="mallory")
+        self.assertEqual(created.role, User.Role.CLIENT)
+        self.assertFalse(created.is_staff)
+
+    def test_register_duplicate_username_returns_400(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            {"username": "alice", "email": "x@example.com", "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_login_returns_tokens_with_role_claim(self):
+        response = self._login()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", response.data)
+        self.assertIn("refresh", response.data)
+        self.assertEqual(AccessToken(response.data["access"])["role"], "client")
+
+    def test_login_invalid_credentials_returns_401(self):
+        response = self._login(password="wrong")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_blocked_user_cannot_login(self):
+        self.user.is_active = False
+        self.user.save()
+        response = self._login()
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_logout_blacklists_refresh(self):
+        tokens = self._login().data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        response = self.client.post(
+            reverse("auth-logout"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.credentials()
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_old_refresh_does_not_work_after_rotation(self):
+        old_refresh = self._login().data["refresh"]
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(response.data["refresh"], old_refresh)
+
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_me_without_token_returns_401(self):
+        response = self.client.get(reverse("auth-me"))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_me_returns_current_user(self):
+        access = self._login().data["access"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        response = self.client.get(reverse("auth-me"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "alice")
+        self.assertEqual(response.data["role"], "client")
+>>>>>>> REPLACE
+```
+
+After applying the edits, run `migrate` yourself, since `token_blacklist` adds its own tables. Then run the tests:
+
+```bash
+cd backend && python manage.py test accounts
+```
+
+> Tokens: 11k sent, 2.4k received. Cost: $0.05 message, $0.13 session.  
+> backend/accounts/permissions.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/serializers.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/urls.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/tests.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/accounts/urls.py  
+> Applied edit to backend/accounts/permissions.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/config/settings.py  
+> Applied edit to backend/accounts/views.py  
+> Applied edit to backend/accounts/serializers.py  
+> Applied edit to backend/accounts/tests.py  
+> Commit a79da52 feat: add JWT auth with register, login, refresh, logout and me  
+> cd backend && python manage.py test accounts  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
