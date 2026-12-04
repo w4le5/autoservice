@@ -7041,3 +7041,896 @@ cd backend && python manage.py seed
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-04 14:12:13
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/07-catalog-api.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 73 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+> Added tasks/07-catalog-api.md to the chat (read-only).  
+
+#### Выполни задачу из task07-catalog-api.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, потом пиши правки.  
+
+To implement `tasks/07-catalog-api.md` I need to edit these existing files:
+
+1. `backend/catalog/views.py`: add the views for services, the mechanics list (search, `service` filter, pagination of 10, active only), mechanic detail, and `busy`.
+2. `backend/config/urls.py`: include the new catalog routes under `/api/`.
+
+I will create these new files myself, so you don't need to add them:
+- `backend/catalog/serializers.py`
+- `backend/catalog/urls.py`
+- `backend/catalog/tests.py`, covering search, service filter, pagination, and no cancelled bookings in `busy`
+
+I'll set the pagination class and permissions on the views themselves, so `backend/config/settings.py` should not need changes.
+
+Please add `backend/catalog/views.py` and `backend/config/urls.py` to the chat. I'll write the edits once they're there.
+
+> Tokens: 8.5k sent, 190 received. Cost: $0.02 message, $0.02 session.  
+> backend/catalog/views.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/settings.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I'll add the catalog endpoints in `catalog/views.py`, with new `serializers.py`, `filters.py`, `urls.py` and `tests.py` files, and wire the routes into `config/urls.py`.
+
+- **Services:** `/api/services/` returns active services without pagination, so the frontend filter dropdown gets the full list.
+- **Mechanics list:** it uses the project's default pagination (`PAGE_SIZE = 10` in settings), `search` over `name` and `specialization`, and a `service` filter. An invalid `service` value returns 400.
+- **Mechanic detail:** inactive mechanics return 404, and the card includes active services and `image_url`.
+- **Busy:** it requires authentication and a valid `date`, and returns only `created` and `confirmed` bookings that overlap that day. Missing or invalid `date` returns 400, and an unknown or inactive mechanic returns 404.
+
+backend/catalog/views.py
+```
+<<<<<<< SEARCH
+# Catalog API views will be added in the catalog API task.
+=======
+from datetime import datetime, time, timedelta
+
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.filters import SearchFilter
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from bookings.models import Booking
+
+from .filters import MechanicFilter
+from .models import Mechanic, MechanicService, Service
+from .serializers import BusySlotSerializer, MechanicSerializer, ServiceSerializer
+
+
+class ServiceListView(ListAPIView):
+    """Active services. Not paginated: used for filter dropdowns."""
+
+    serializer_class = ServiceSerializer
+    permission_classes = [AllowAny]
+    pagination_class = None
+    filter_backends = []
+
+    def get_queryset(self):
+        return Service.objects.filter(is_active=True).order_by("name", "id")
+
+
+class ActiveMechanicQuerysetMixin:
+    """Active mechanics with their active services prefetched."""
+
+    def get_queryset(self):
+        links = MechanicService.objects.filter(
+            service__is_active=True
+        ).select_related("service").order_by("service__name", "service_id")
+        return (
+            Mechanic.objects.filter(is_active=True)
+            .prefetch_related(
+                _prefetch_services(links),
+            )
+            .order_by("name", "id")
+        )
+
+
+def _prefetch_services(links_queryset):
+    from django.db.models import Prefetch
+
+    return Prefetch(
+        "mechanic_services",
+        queryset=links_queryset,
+        to_attr="active_service_links",
+    )
+
+
+class MechanicListView(ActiveMechanicQuerysetMixin, ListAPIView):
+    """Active mechanics: search, filter by service, server-side pagination."""
+
+    serializer_class = MechanicSerializer
+    permission_classes = [AllowAny]
+    filter_backends = [
+        SearchFilter,
+        *ListAPIView.filter_backends,
+    ]
+    filterset_class = MechanicFilter
+    search_fields = ["name", "specialization"]
+
+
+class MechanicDetailView(ActiveMechanicQuerysetMixin, RetrieveAPIView):
+    """Mechanic card with services and image_url."""
+
+    serializer_class = MechanicSerializer
+    permission_classes = [AllowAny]
+
+
+class MechanicBusyView(APIView):
+    """Busy intervals of active bookings (created, confirmed) for one day."""
+
+    permission_classes = [IsAuthenticated]
+
+    BUSY_STATUSES = (Booking.Status.CREATED, Booking.Status.CONFIRMED)
+
+    def get(self, request, pk):
+        mechanic = get_object_or_404(Mechanic, pk=pk, is_active=True)
+
+        raw_date = request.query_params.get("date")
+        if not raw_date:
+            return Response(
+                {"detail": "Query parameter 'date' is required (YYYY-MM-DD)."},
+                status=400,
+            )
+        try:
+            day = datetime.strptime(raw_date, "%Y-%m-%d").date()
+        except ValueError:
+            return Response(
+                {"detail": "Invalid date. Use the YYYY-MM-DD format."},
+                status=400,
+            )
+
+        day_start = timezone.make_aware(datetime.combine(day, time.min))
+        day_end = day_start + timedelta(days=1)
+
+        bookings = Booking.objects.filter(
+            mechanic=mechanic,
+            status__in=self.BUSY_STATUSES,
+            start_at__lt=day_end,
+            end_at__gt=day_start,
+        ).order_by("start_at", "id")
+
+        return Response(BusySlotSerializer(bookings, many=True).data)
+>>>>>>> REPLACE
+```
+
+backend/catalog/filters.py
+```
+<<<<<<< SEARCH
+=======
+import django_filters
+
+from .models import Mechanic
+
+
+class MechanicFilter(django_filters.FilterSet):
+    """`?service=<id>` keeps mechanics who offer the given service."""
+
+    service = django_filters.NumberFilter(field_name="mechanic_services__service_id")
+
+    class Meta:
+        model = Mechanic
+        fields = ["service"]
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```
+<<<<<<< SEARCH
+=======
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+
+
+class ServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ("id", "name", "duration_min", "price")
+
+
+class MechanicSerializer(serializers.ModelSerializer):
+    services = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Mechanic
+        fields = (
+            "id",
+            "name",
+            "specialization",
+            "bio",
+            "image_url",
+            "services",
+        )
+
+    def get_services(self, obj):
+        links = getattr(obj, "active_service_links", None)
+        if links is None:
+            links = obj.mechanic_services.select_related("service").filter(
+                service__is_active=True
+            )
+        return ServiceSerializer([link.service for link in links], many=True).data
+
+
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+>>>>>>> REPLACE
+```
+
+backend/catalog/urls.py
+```
+<<<<<<< SEARCH
+=======
+from django.urls import path
+
+from .views import (
+    MechanicBusyView,
+    MechanicDetailView,
+    MechanicListView,
+    ServiceListView,
+)
+
+urlpatterns = [
+    path("services/", ServiceListView.as_view(), name="service-list"),
+    path("mechanics/", MechanicListView.as_view(), name="mechanic-list"),
+    path("mechanics/<int:pk>/", MechanicDetailView.as_view(), name="mechanic-detail"),
+    path(
+        "mechanics/<int:pk>/busy/",
+        MechanicBusyView.as_view(),
+        name="mechanic-busy",
+    ),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/", include("catalog.urls")),
+>>>>>>> REPLACE
+```
+
+backend/catalog/tests.py
+```
+<<<<<<< SEARCH
+=======
+from datetime import datetime
+from decimal import Decimal
+
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from bookings.models import Booking
+
+from .models import Mechanic, MechanicService, Service
+
+
+def aware(*args):
+    return timezone.make_aware(datetime(*args))
+
+
+class CatalogTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.oil = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.brakes = Service.objects.create(
+            name="Brake Repair", duration_min=90, price=Decimal("120.00")
+        )
+        cls.hidden = Service.objects.create(
+            name="Retired", duration_min=30, price=Decimal("10.00"), is_active=False
+        )
+
+        cls.ivan = Mechanic.objects.create(
+            name="Ivan Petrov", specialization="Engine", image_url="http://x/i.png"
+        )
+        cls.olga = Mechanic.objects.create(
+            name="Olga Smirnova", specialization="Brakes"
+        )
+        cls.inactive = Mechanic.objects.create(
+            name="Ghost Mechanic", specialization="Engine", is_active=False
+        )
+        MechanicService.objects.create(mechanic=cls.ivan, service=cls.oil)
+        MechanicService.objects.create(mechanic=cls.ivan, service=cls.hidden)
+        MechanicService.objects.create(mechanic=cls.olga, service=cls.brakes)
+        MechanicService.objects.create(mechanic=cls.inactive, service=cls.oil)
+
+        cls.client_user = User.objects.create_user(
+            username="client1", email="c1@example.com", password="pass12345!"
+        )
+
+    # --- services -------------------------------------------------------
+
+    def test_services_returns_only_active(self):
+        response = self.client.get(reverse("service-list"))
+        self.assertEqual(response.status_code, 200)
+        names = {item["name"] for item in response.data}
+        self.assertEqual(names, {"Oil Change", "Brake Repair"})
+
+    # --- mechanics list -------------------------------------------------
+
+    def test_mechanics_list_only_active(self):
+        response = self.client.get(reverse("mechanic-list"))
+        self.assertEqual(response.status_code, 200)
+        names = {item["name"] for item in response.data["results"]}
+        self.assertEqual(names, {"Ivan Petrov", "Olga Smirnova"})
+
+    def test_search_by_name(self):
+        response = self.client.get(reverse("mechanic-list"), {"search": "ivan"})
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Ivan Petrov"])
+
+    def test_search_by_specialization(self):
+        response = self.client.get(reverse("mechanic-list"), {"search": "brakes"})
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Olga Smirnova"])
+
+    def test_filter_by_service(self):
+        response = self.client.get(
+            reverse("mechanic-list"), {"service": self.brakes.id}
+        )
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Olga Smirnova"])
+
+    def test_filter_by_invalid_service_returns_400(self):
+        response = self.client.get(reverse("mechanic-list"), {"service": "abc"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_pagination_is_ten_per_page(self):
+        for i in range(15):
+            Mechanic.objects.create(name=f"Bulk {i:02d}", specialization="General")
+        # 2 active from setUpTestData + 15 bulk = 17 active mechanics.
+        first = self.client.get(reverse("mechanic-list"))
+        self.assertEqual(first.data["count"], 17)
+        self.assertEqual(len(first.data["results"]), 10)
+        self.assertIsNotNone(first.data["next"])
+
+        second = self.client.get(reverse("mechanic-list"), {"page": 2})
+        self.assertEqual(len(second.data["results"]), 7)
+
+    # --- mechanic detail ------------------------------------------------
+
+    def test_detail_contains_active_services_and_image_url(self):
+        response = self.client.get(reverse("mechanic-detail", args=[self.ivan.id]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["image_url"], "http://x/i.png")
+        service_names = [s["name"] for s in response.data["services"]]
+        self.assertEqual(service_names, ["Oil Change"])
+
+    def test_detail_of_inactive_mechanic_returns_404(self):
+        response = self.client.get(reverse("mechanic-detail", args=[self.inactive.id]))
+        self.assertEqual(response.status_code, 404)
+
+    # --- busy -----------------------------------------------------------
+
+    def _booking(self, status, start, end):
+        return Booking.objects.create(
+            client=self.client_user,
+            mechanic=self.ivan,
+            service=self.oil,
+            start_at=start,
+            end_at=end,
+            status=status,
+            price=self.oil.price,
+        )
+
+    def test_busy_requires_auth(self):
+        response = self.client.get(
+            reverse("mechanic-busy", args=[self.ivan.id]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_busy_excludes_cancelled_bookings(self):
+        self._booking(
+            Booking.Status.CREATED, aware(2030, 1, 15, 9), aware(2030, 1, 15, 10)
+        )
+        self._booking(
+            Booking.Status.CONFIRMED, aware(2030, 1, 15, 11), aware(2030, 1, 15, 12)
+        )
+        self._booking(
+            Booking.Status.CANCELLED, aware(2030, 1, 15, 13), aware(2030, 1, 15, 14)
+        )
+        self._booking(
+            Booking.Status.CREATED, aware(2030, 1, 16, 9), aware(2030, 1, 16, 10)
+        )
+
+        self.client.force_authenticate(self.client_user)
+        response = self.client.get(
+            reverse("mechanic-busy", args=[self.ivan.id]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 2)
+        for slot in response.data:
+            self.assertEqual(set(slot.keys()), {"start_at", "end_at"})
+
+    def test_busy_requires_valid_date(self):
+        self.client.force_authenticate(self.client_user)
+        url = reverse("mechanic-busy", args=[self.ivan.id])
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(url, {"date": "15-01-2030"}).status_code, 400)
+
+    def test_busy_unknown_mechanic_returns_404(self):
+        self.client.force_authenticate(self.client_user)
+        response = self.client.get(
+            reverse("mechanic-busy", args=[999999]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 404)
+>>>>>>> REPLACE
+```
+
+You run the tests yourself, per your conventions:
+
+```bash
+cd backend && python manage.py test catalog
+```
+
+> Tokens: 9.8k sent, 3.0k received. Cost: $0.05 message, $0.07 session.  
+> backend/accounts/serializers.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/accounts/tests.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/manage.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I don't need any of the three new files (`backend/accounts/serializers.py`, `backend/accounts/tests.py`, `backend/manage.py`) for this task. The catalog API only touches `catalog/` and `config/urls.py`, and my previous reply already covers every change. You can drop them from the chat to keep the context small.
+
+No other files are needed. If those edits haven't been applied yet, apply them as written. I haven't re-sent them, because the `SEARCH` blocks would no longer match files you've already edited.
+
+Per your conventions, you run the tests yourself:
+
+```bash
+cd backend && python manage.py test catalog
+```
+
+> Tokens: 14k sent, 138 received. Cost: $0.03 message, $0.10 session.  
+> cd backend && python manage.py test catalog  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+The earlier edits weren't applied, so here they are in full, with a few cleanups: `Prefetch` is imported at the top of `views.py`, the filter backends are listed explicitly, and the 400 responses use `status.HTTP_400_BAD_REQUEST`. The four new files (`filters.py`, `serializers.py`, `urls.py`, `tests.py`) are created in `backend/catalog/`, and `views.py` and `config/urls.py` are edited.
+
+backend/catalog/views.py
+```
+<<<<<<< SEARCH
+# Catalog API views will be added in the catalog API task.
+=======
+from datetime import datetime, time, timedelta
+
+from django.db.models import Prefetch
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import status
+from rest_framework.filters import SearchFilter
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from bookings.models import Booking
+
+from .filters import MechanicFilter
+from .models import Mechanic, MechanicService, Service
+from .serializers import BusySlotSerializer, MechanicSerializer, ServiceSerializer
+
+
+class ServiceListView(ListAPIView):
+    """Active services. Not paginated: used for filter dropdowns."""
+
+    serializer_class = ServiceSerializer
+    permission_classes = [AllowAny]
+    pagination_class = None
+    filter_backends = []
+
+    def get_queryset(self):
+        return Service.objects.filter(is_active=True).order_by("name", "id")
+
+
+class ActiveMechanicQuerysetMixin:
+    """Active mechanics with their active services prefetched."""
+
+    def get_queryset(self):
+        links = (
+            MechanicService.objects.filter(service__is_active=True)
+            .select_related("service")
+            .order_by("service__name", "service_id")
+        )
+        return (
+            Mechanic.objects.filter(is_active=True)
+            .prefetch_related(
+                Prefetch(
+                    "mechanic_services",
+                    queryset=links,
+                    to_attr="active_service_links",
+                )
+            )
+            .order_by("name", "id")
+        )
+
+
+class MechanicListView(ActiveMechanicQuerysetMixin, ListAPIView):
+    """Active mechanics: search, filter by service, server-side pagination."""
+
+    serializer_class = MechanicSerializer
+    permission_classes = [AllowAny]
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filterset_class = MechanicFilter
+    search_fields = ["name", "specialization"]
+
+
+class MechanicDetailView(ActiveMechanicQuerysetMixin, RetrieveAPIView):
+    """Mechanic card with services and image_url."""
+
+    serializer_class = MechanicSerializer
+    permission_classes = [AllowAny]
+    filter_backends = []
+    pagination_class = None
+
+
+class MechanicBusyView(APIView):
+    """Busy intervals of active bookings (created, confirmed) for one day."""
+
+    permission_classes = [IsAuthenticated]
+
+    BUSY_STATUSES = (Booking.Status.CREATED, Booking.Status.CONFIRMED)
+
+    def get(self, request, pk):
+        mechanic = get_object_or_404(Mechanic, pk=pk, is_active=True)
+
+        raw_date = request.query_params.get("date")
+        if not raw_date:
+            return Response(
+                {"detail": "Query parameter 'date' is required (YYYY-MM-DD)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            day = datetime.strptime(raw_date, "%Y-%m-%d").date()
+        except ValueError:
+            return Response(
+                {"detail": "Invalid date. Use the YYYY-MM-DD format."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        day_start = timezone.make_aware(datetime.combine(day, time.min))
+        day_end = day_start + timedelta(days=1)
+
+        bookings = Booking.objects.filter(
+            mechanic=mechanic,
+            status__in=self.BUSY_STATUSES,
+            start_at__lt=day_end,
+            end_at__gt=day_start,
+        ).order_by("start_at", "id")
+
+        return Response(BusySlotSerializer(bookings, many=True).data)
+>>>>>>> REPLACE
+```
+
+backend/catalog/filters.py
+```
+<<<<<<< SEARCH
+=======
+import django_filters
+
+from .models import Mechanic
+
+
+class MechanicFilter(django_filters.FilterSet):
+    """`?service=<id>` keeps mechanics who offer the given service."""
+
+    service = django_filters.NumberFilter(field_name="mechanic_services__service_id")
+
+    class Meta:
+        model = Mechanic
+        fields = ["service"]
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```
+<<<<<<< SEARCH
+=======
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+
+
+class ServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ("id", "name", "duration_min", "price")
+
+
+class MechanicSerializer(serializers.ModelSerializer):
+    services = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Mechanic
+        fields = (
+            "id",
+            "name",
+            "specialization",
+            "bio",
+            "image_url",
+            "services",
+        )
+
+    def get_services(self, obj):
+        links = getattr(obj, "active_service_links", None)
+        if links is None:
+            links = obj.mechanic_services.select_related("service").filter(
+                service__is_active=True
+            )
+        return ServiceSerializer([link.service for link in links], many=True).data
+
+
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+>>>>>>> REPLACE
+```
+
+backend/catalog/urls.py
+```
+<<<<<<< SEARCH
+=======
+from django.urls import path
+
+from .views import (
+    MechanicBusyView,
+    MechanicDetailView,
+    MechanicListView,
+    ServiceListView,
+)
+
+urlpatterns = [
+    path("services/", ServiceListView.as_view(), name="service-list"),
+    path("mechanics/", MechanicListView.as_view(), name="mechanic-list"),
+    path("mechanics/<int:pk>/", MechanicDetailView.as_view(), name="mechanic-detail"),
+    path(
+        "mechanics/<int:pk>/busy/",
+        MechanicBusyView.as_view(),
+        name="mechanic-busy",
+    ),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/", include("catalog.urls")),
+>>>>>>> REPLACE
+```
+
+backend/catalog/tests.py
+```
+<<<<<<< SEARCH
+=======
+from datetime import datetime
+from decimal import Decimal
+
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from bookings.models import Booking
+
+from .models import Mechanic, MechanicService, Service
+
+
+def aware(*args):
+    return timezone.make_aware(datetime(*args))
+
+
+class CatalogTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.oil = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.brakes = Service.objects.create(
+            name="Brake Repair", duration_min=90, price=Decimal("120.00")
+        )
+        cls.hidden = Service.objects.create(
+            name="Retired", duration_min=30, price=Decimal("10.00"), is_active=False
+        )
+
+        cls.ivan = Mechanic.objects.create(
+            name="Ivan Petrov", specialization="Engine", image_url="http://x/i.png"
+        )
+        cls.olga = Mechanic.objects.create(
+            name="Olga Smirnova", specialization="Brakes"
+        )
+        cls.inactive = Mechanic.objects.create(
+            name="Ghost Mechanic", specialization="Engine", is_active=False
+        )
+        MechanicService.objects.create(mechanic=cls.ivan, service=cls.oil)
+        MechanicService.objects.create(mechanic=cls.ivan, service=cls.hidden)
+        MechanicService.objects.create(mechanic=cls.olga, service=cls.brakes)
+        MechanicService.objects.create(mechanic=cls.inactive, service=cls.oil)
+
+        cls.client_user = User.objects.create_user(
+            username="client1", email="c1@example.com", password="pass12345!"
+        )
+
+    # --- services -------------------------------------------------------
+
+    def test_services_returns_only_active(self):
+        response = self.client.get(reverse("service-list"))
+        self.assertEqual(response.status_code, 200)
+        names = {item["name"] for item in response.data}
+        self.assertEqual(names, {"Oil Change", "Brake Repair"})
+
+    # --- mechanics list -------------------------------------------------
+
+    def test_mechanics_list_only_active(self):
+        response = self.client.get(reverse("mechanic-list"))
+        self.assertEqual(response.status_code, 200)
+        names = {item["name"] for item in response.data["results"]}
+        self.assertEqual(names, {"Ivan Petrov", "Olga Smirnova"})
+
+    def test_search_by_name(self):
+        response = self.client.get(reverse("mechanic-list"), {"search": "ivan"})
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Ivan Petrov"])
+
+    def test_search_by_specialization(self):
+        response = self.client.get(reverse("mechanic-list"), {"search": "brakes"})
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Olga Smirnova"])
+
+    def test_filter_by_service(self):
+        response = self.client.get(
+            reverse("mechanic-list"), {"service": self.brakes.id}
+        )
+        names = [item["name"] for item in response.data["results"]]
+        self.assertEqual(names, ["Olga Smirnova"])
+
+    def test_filter_by_invalid_service_returns_400(self):
+        response = self.client.get(reverse("mechanic-list"), {"service": "abc"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_pagination_is_ten_per_page(self):
+        for i in range(15):
+            Mechanic.objects.create(name=f"Bulk {i:02d}", specialization="General")
+        # 2 active from setUpTestData + 15 bulk = 17 active mechanics.
+        first = self.client.get(reverse("mechanic-list"))
+        self.assertEqual(first.data["count"], 17)
+        self.assertEqual(len(first.data["results"]), 10)
+        self.assertIsNotNone(first.data["next"])
+
+        second = self.client.get(reverse("mechanic-list"), {"page": 2})
+        self.assertEqual(len(second.data["results"]), 7)
+
+    # --- mechanic detail ------------------------------------------------
+
+    def test_detail_contains_active_services_and_image_url(self):
+        response = self.client.get(reverse("mechanic-detail", args=[self.ivan.id]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["image_url"], "http://x/i.png")
+        service_names = [s["name"] for s in response.data["services"]]
+        self.assertEqual(service_names, ["Oil Change"])
+
+    def test_detail_of_inactive_mechanic_returns_404(self):
+        response = self.client.get(reverse("mechanic-detail", args=[self.inactive.id]))
+        self.assertEqual(response.status_code, 404)
+
+    # --- busy -----------------------------------------------------------
+
+    def _booking(self, status, start, end):
+        return Booking.objects.create(
+            client=self.client_user,
+            mechanic=self.ivan,
+            service=self.oil,
+            start_at=start,
+            end_at=end,
+            status=status,
+            price=self.oil.price,
+        )
+
+    def test_busy_requires_auth(self):
+        response = self.client.get(
+            reverse("mechanic-busy", args=[self.ivan.id]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_busy_excludes_cancelled_bookings(self):
+        self._booking(
+            Booking.Status.CREATED, aware(2030, 1, 15, 9), aware(2030, 1, 15, 10)
+        )
+        self._booking(
+            Booking.Status.CONFIRMED, aware(2030, 1, 15, 11), aware(2030, 1, 15, 12)
+        )
+        self._booking(
+            Booking.Status.CANCELLED, aware(2030, 1, 15, 13), aware(2030, 1, 15, 14)
+        )
+        self._booking(
+            Booking.Status.CREATED, aware(2030, 1, 16, 9), aware(2030, 1, 16, 10)
+        )
+
+        self.client.force_authenticate(self.client_user)
+        response = self.client.get(
+            reverse("mechanic-busy", args=[self.ivan.id]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 2)
+        for slot in response.data:
+            self.assertEqual(set(slot.keys()), {"start_at", "end_at"})
+
+    def test_busy_requires_valid_date(self):
+        self.client.force_authenticate(self.client_user)
+        url = reverse("mechanic-busy", args=[self.ivan.id])
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(url, {"date": "15-01-2030"}).status_code, 400)
+
+    def test_busy_unknown_mechanic_returns_404(self):
+        self.client.force_authenticate(self.client_user)
+        response = self.client.get(
+            reverse("mechanic-busy", args=[999999]), {"date": "2030-01-15"}
+        )
+        self.assertEqual(response.status_code, 404)
+>>>>>>> REPLACE
+```
+
+You run the tests yourself, per your conventions:
+
+```bash
+cd backend && python manage.py test catalog
+```
+
+> Tokens: 14k sent, 3.0k received. Cost: $0.06 message, $0.16 session.  
+> backend/catalog/filters.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/serializers.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/urls.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/tests.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/catalog/filters.py  
+> Applied edit to backend/catalog/urls.py  
+> Applied edit to backend/catalog/tests.py  
+> Applied edit to backend/catalog/serializers.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/catalog/views.py  
+> Commit 87587f6 feat: add catalog API for services, mechanics, and busy slots  
+> cd backend && python manage.py test catalog  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
