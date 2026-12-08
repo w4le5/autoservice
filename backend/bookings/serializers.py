@@ -40,6 +40,15 @@ class BookingCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class BookingStatusSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/{id}/status/ and .../cancel/."""
+
+    status = serializers.ChoiceField(choices=Booking.Status.choices)
+    note = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+
 class BookingSerializer(serializers.ModelSerializer):
     class Meta:
         model = Booking
