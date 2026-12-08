@@ -13478,3 +13478,664 @@ cd backend && python manage.py test accounts.tests_admin
 
 #### /exit  
 > summarizer unexpectedly failed for all models  
+
+# aider chat started at 2026-12-08 10:02:24
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/13-report.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 92 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added tasks/13-report.md to the chat (read-only).  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tksas/13-report.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, потом пиши правки.  
+
+To implement `tasks/13-report.md`, I need to edit one existing file. Please add it to the chat:
+
+- `backend/config/urls.py`: to register `/api/admin/reports/load/` and `/api/admin/reports/load.csv`.
+
+If the admin routes (for example `/api/admin/events/`) are wired in a separate `urls.py`, such as `backend/bookings/urls.py`, please add that file instead of, or alongside, the project one. Neither `urls.py` appeared in the summaries, so I can't tell where the routes live.
+
+I'll create these new files once the URL config is in the chat:
+
+- `backend/bookings/reports.py`: the report views. They use a single `Mechanic.objects.annotate(Count(..., filter=...))` aggregation over the half-open period `[from, to)`. Mechanics without bookings appear with zeros. Invalid dates return 400. The CSV view sets `text/csv` and `Content-Disposition: attachment`. Access uses the existing `IsAdminRole` permission.
+- `backend/bookings/tests_reports.py`: tests for a mechanic with no bookings showing zeros, correct cancellation counts, bookings outside the period being ignored, the CSV `Content-Type`, and a client getting 403.
+
+I'll wait for you to add the file(s) before writing any edits.
+
+> Tokens: 11k sent, 273 received. Cost: $0.03 message, $0.03 session.  
+> backend/bookings/urls.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I need no further files. The routes go in `backend/config/urls.py`, placed before the `api/admin/` include so they match first. `backend/bookings/urls.py` doesn't need changes.
+
+The new report views live in `backend/bookings/reports.py`:
+- **Aggregation:** one `Mechanic.objects.annotate(Count(..., filter=Q(...)))` query. It uses a LEFT JOIN, so mechanics without bookings appear with zeros, and there are no Python loops over bookings.
+- **Reverse relation name:** I haven't seen `Booking.mechanic`'s `related_name`, so the code reads it from model metadata instead of hardcoding it.
+- **Period:** `[from, to)` on `start_at`, using midnight in the current timezone.
+- **Invalid input:** a missing or malformed date, or `to <= from`, returns 400.
+- **CSV:** `text/csv` with a header row and `Content-Disposition: attachment`.
+- **Access:** `IsAdminRole`, so a client gets 403.
+
+I also wrote tests in `backend/bookings/tests_reports.py`.
+
+backend/bookings/reports.py
+```python
+<<<<<<< SEARCH
+=======
+"""Admin mechanic-load report: JSON and CSV.
+
+GET /api/admin/reports/load/?from=YYYY-MM-DD&to=YYYY-MM-DD
+GET /api/admin/reports/load.csv?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Counts are computed per mechanic in one SQL aggregation over the
+half-open period [from, to), based on the booking's `start_at`.
+"""
+import csv
+from datetime import date, datetime, time
+
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+from rest_framework.views import APIView
+from rest_framework.response import Response
+
+from accounts.permissions import IsAdminRole
+from catalog.models import Mechanic
+
+from .models import Booking
+
+# Query name of the reverse relation Mechanic -> Booking (depends on the
+# `related_name` declared on Booking.mechanic).
+BOOKINGS = Booking._meta.get_field("mechanic").related_query_name()
+
+CSV_COLUMNS = ("mechanic_id", "mechanic_name", "total_bookings", "cancelled_bookings")
+
+
+def _parse_date(params, name):
+    raw = params.get(name)
+    if not raw:
+        raise ValidationError({name: "This query parameter is required (YYYY-MM-DD)."})
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValidationError({name: "Invalid date, expected format YYYY-MM-DD."})
+
+
+def _day_start(day):
+    return timezone.make_aware(datetime.combine(day, time.min))
+
+
+def _parse_period(request):
+    date_from = _parse_date(request.query_params, "from")
+    date_to = _parse_date(request.query_params, "to")
+    if date_to <= date_from:
+        raise ValidationError({"to": "`to` must be later than `from`."})
+    return date_from, date_to
+
+
+def _load_rows(date_from, date_to):
+    in_period = Q(
+        **{
+            f"{BOOKINGS}__start_at__gte": _day_start(date_from),
+            f"{BOOKINGS}__start_at__lt": _day_start(date_to),
+        }
+    )
+    cancelled = in_period & Q(**{f"{BOOKINGS}__status": Booking.Status.CANCELLED})
+    return list(
+        Mechanic.objects.annotate(
+            total_bookings=Count(BOOKINGS, filter=in_period),
+            cancelled_bookings=Count(BOOKINGS, filter=cancelled),
+        )
+        .order_by("name", "id")
+        .values("id", "name", "total_bookings", "cancelled_bookings")
+    )
+
+
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection in text cells."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
+
+
+class MechanicLoadReportView(APIView):
+    """JSON report: total and cancelled bookings per mechanic."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        date_from, date_to = _parse_period(request)
+        rows = _load_rows(date_from, date_to)
+        return Response(
+            {
+                "from": date_from.isoformat(),
+                "to": date_to.isoformat(),
+                "results": [
+                    {
+                        "mechanic_id": row["id"],
+                        "mechanic_name": row["name"],
+                        "total_bookings": row["total_bookings"],
+                        "cancelled_bookings": row["cancelled_bookings"],
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+
+class MechanicLoadReportCsvView(APIView):
+    """The same report as a CSV attachment."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        date_from, date_to = _parse_period(request)
+        rows = _load_rows(date_from, date_to)
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="load_{date_from.isoformat()}_{date_to.isoformat()}.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow(CSV_COLUMNS)
+        for row in rows:
+            writer.writerow(
+                [
+                    row["id"],
+                    _csv_safe(row["name"]),
+                    row["total_bookings"],
+                    row["cancelled_bookings"],
+                ]
+            )
+        return response
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from bookings.views import (
+=======
+from bookings.reports import MechanicLoadReportCsvView, MechanicLoadReportView
+from bookings.views import (
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/admin/", include("config.admin_urls")),
+=======
+    path(
+        "api/admin/reports/load/",
+        MechanicLoadReportView.as_view(),
+        name="report-load",
+    ),
+    path(
+        "api/admin/reports/load.csv",
+        MechanicLoadReportCsvView.as_view(),
+        name="report-load-csv",
+    ),
+    path("api/admin/", include("config.admin_urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_reports.py
+```python
+<<<<<<< SEARCH
+=======
+import csv
+import io
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+
+from bookings.models import Booking
+from catalog.models import Mechanic, Service
+
+User = get_user_model()
+
+JSON_URL = "/api/admin/reports/load/"
+CSV_URL = "/api/admin/reports/load.csv"
+PERIOD = {"from": "2030-01-10", "to": "2030-01-20"}
+
+
+def aware(year, month, day, hour=12):
+    return datetime(year, month, day, hour, tzinfo=dt_timezone.utc)
+
+
+class MechanicLoadReportTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.busy = Mechanic.objects.create(name="Busy", specialization="Engines")
+        cls.idle = Mechanic.objects.create(name="Idle", specialization="Brakes")
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+        # Inside the period: 2 created/confirmed + 1 cancelled.
+        cls._booking(cls.busy, aware(2030, 1, 12), Booking.Status.CREATED)
+        cls._booking(cls.busy, aware(2030, 1, 14), Booking.Status.CONFIRMED)
+        cls._booking(cls.busy, aware(2030, 1, 16), Booking.Status.CANCELLED)
+        # Outside the period: must be ignored.
+        cls._booking(cls.busy, aware(2030, 1, 5), Booking.Status.CANCELLED)
+        cls._booking(cls.busy, aware(2030, 1, 25), Booking.Status.COMPLETED)
+
+    @classmethod
+    def _booking(cls, mechanic, start, status):
+        return Booking.objects.create(
+            client=cls.client_user,
+            mechanic=mechanic,
+            service=cls.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            status=status,
+            price=cls.service.price,
+        )
+
+    def _rows(self, params=None):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(JSON_URL, params or PERIOD)
+        self.assertEqual(response.status_code, 200)
+        return {row["mechanic_id"]: row for row in response.data["results"]}
+
+    def test_mechanic_without_bookings_is_present_with_zeros(self):
+        rows = self._rows()
+        self.assertIn(self.idle.id, rows)
+        self.assertEqual(rows[self.idle.id]["total_bookings"], 0)
+        self.assertEqual(rows[self.idle.id]["cancelled_bookings"], 0)
+
+    def test_cancellations_are_counted(self):
+        rows = self._rows()
+        self.assertEqual(rows[self.busy.id]["total_bookings"], 3)
+        self.assertEqual(rows[self.busy.id]["cancelled_bookings"], 1)
+
+    def test_bookings_outside_period_are_ignored(self):
+        rows = self._rows({"from": "2030-03-01", "to": "2030-03-10"})
+        self.assertEqual(rows[self.busy.id]["total_bookings"], 0)
+        self.assertEqual(rows[self.busy.id]["cancelled_bookings"], 0)
+
+    def test_invalid_dates_return_400(self):
+        self.client.force_authenticate(self.admin)
+        cases = [
+            {},
+            {"from": "2030-01-10"},
+            {"from": "not-a-date", "to": "2030-01-20"},
+            {"from": "2030-01-10", "to": "2030-13-45"},
+            {"from": "2030-01-20", "to": "2030-01-10"},
+        ]
+        for params in cases:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(JSON_URL, params).status_code, 400)
+                self.assertEqual(self.client.get(CSV_URL, params).status_code, 400)
+
+    def test_csv_content_type_and_body(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(CSV_URL, PERIOD)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response["Content-Type"].startswith("text/csv"))
+        self.assertIn("attachment", response["Content-Disposition"])
+
+        content = b"".join(response.streaming_content) if response.streaming else response.content
+        parsed = list(csv.reader(io.StringIO(content.decode("utf-8"))))
+        self.assertEqual(
+            parsed[0],
+            ["mechanic_id", "mechanic_name", "total_bookings", "cancelled_bookings"],
+        )
+        by_id = {int(row[0]): row for row in parsed[1:]}
+        self.assertEqual(by_id[self.busy.id][2:], ["3", "1"])
+        self.assertEqual(by_id[self.idle.id][2:], ["0", "0"])
+
+    def test_client_gets_403(self):
+        self.client.force_authenticate(self.client_user)
+        self.assertEqual(self.client.get(JSON_URL, PERIOD).status_code, 403)
+        self.assertEqual(self.client.get(CSV_URL, PERIOD).status_code, 403)
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_reports
+```
+
+> Tokens: 11k sent, 2.5k received. Cost: $0.05 message, $0.07 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` doesn't need any changes. It's the standard Django entry point, and the report work only touches `backend/bookings/reports.py`, `backend/bookings/tests_reports.py` and `backend/config/urls.py`. I don't need any other files.
+
+The edits from my previous message still apply as written, so I'm not repeating them. Applying the `reports.py` and `tests_reports.py` blocks a second time would be wrong, because they create new files.
+
+No models changed, so no `makemigrations` is needed. You can run the new tests with:
+
+```bash
+cd backend && python manage.py test bookings.tests_reports
+```
+
+> Tokens: 14k sent, 138 received. Cost: $0.03 message, $0.10 session.  
+> cd backend && python manage.py test bookings.tests_reports  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+Here are all the edits again in full: two new files and two edits to `backend/config/urls.py`. No models changed, so no `makemigrations` is needed.
+
+backend/bookings/reports.py
+```python
+<<<<<<< SEARCH
+=======
+"""Admin mechanic-load report: JSON and CSV.
+
+GET /api/admin/reports/load/?from=YYYY-MM-DD&to=YYYY-MM-DD
+GET /api/admin/reports/load.csv?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Counts are computed per mechanic in one SQL aggregation over the
+half-open period [from, to), based on the booking's `start_at`.
+"""
+import csv
+from datetime import date, datetime, time
+
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsAdminRole
+from catalog.models import Mechanic
+
+from .models import Booking
+
+# Query name of the reverse relation Mechanic -> Booking (depends on the
+# `related_name` declared on Booking.mechanic).
+BOOKINGS = Booking._meta.get_field("mechanic").related_query_name()
+
+CSV_COLUMNS = ("mechanic_id", "mechanic_name", "total_bookings", "cancelled_bookings")
+
+
+def _parse_date(params, name):
+    raw = params.get(name)
+    if not raw:
+        raise ValidationError({name: "This query parameter is required (YYYY-MM-DD)."})
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValidationError({name: "Invalid date, expected format YYYY-MM-DD."})
+
+
+def _day_start(day):
+    return timezone.make_aware(datetime.combine(day, time.min))
+
+
+def _parse_period(request):
+    date_from = _parse_date(request.query_params, "from")
+    date_to = _parse_date(request.query_params, "to")
+    if date_to <= date_from:
+        raise ValidationError({"to": "`to` must be later than `from`."})
+    return date_from, date_to
+
+
+def _load_rows(date_from, date_to):
+    in_period = Q(
+        **{
+            f"{BOOKINGS}__start_at__gte": _day_start(date_from),
+            f"{BOOKINGS}__start_at__lt": _day_start(date_to),
+        }
+    )
+    cancelled = in_period & Q(**{f"{BOOKINGS}__status": Booking.Status.CANCELLED})
+    return list(
+        Mechanic.objects.annotate(
+            total_bookings=Count(BOOKINGS, filter=in_period),
+            cancelled_bookings=Count(BOOKINGS, filter=cancelled),
+        )
+        .order_by("name", "id")
+        .values("id", "name", "total_bookings", "cancelled_bookings")
+    )
+
+
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection in text cells."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
+
+
+class MechanicLoadReportView(APIView):
+    """JSON report: total and cancelled bookings per mechanic."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        date_from, date_to = _parse_period(request)
+        rows = _load_rows(date_from, date_to)
+        return Response(
+            {
+                "from": date_from.isoformat(),
+                "to": date_to.isoformat(),
+                "results": [
+                    {
+                        "mechanic_id": row["id"],
+                        "mechanic_name": row["name"],
+                        "total_bookings": row["total_bookings"],
+                        "cancelled_bookings": row["cancelled_bookings"],
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+
+class MechanicLoadReportCsvView(APIView):
+    """The same report as a CSV attachment."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        date_from, date_to = _parse_period(request)
+        rows = _load_rows(date_from, date_to)
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="load_{date_from.isoformat()}_{date_to.isoformat()}.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow(CSV_COLUMNS)
+        for row in rows:
+            writer.writerow(
+                [
+                    row["id"],
+                    _csv_safe(row["name"]),
+                    row["total_bookings"],
+                    row["cancelled_bookings"],
+                ]
+            )
+        return response
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from bookings.views import (
+=======
+from bookings.reports import MechanicLoadReportCsvView, MechanicLoadReportView
+from bookings.views import (
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/admin/", include("config.admin_urls")),
+=======
+    path(
+        "api/admin/reports/load/",
+        MechanicLoadReportView.as_view(),
+        name="report-load",
+    ),
+    path(
+        "api/admin/reports/load.csv",
+        MechanicLoadReportCsvView.as_view(),
+        name="report-load-csv",
+    ),
+    path("api/admin/", include("config.admin_urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_reports.py
+```python
+<<<<<<< SEARCH
+=======
+import csv
+import io
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+
+from bookings.models import Booking
+from catalog.models import Mechanic, Service
+
+User = get_user_model()
+
+JSON_URL = "/api/admin/reports/load/"
+CSV_URL = "/api/admin/reports/load.csv"
+PERIOD = {"from": "2030-01-10", "to": "2030-01-20"}
+
+
+def aware(year, month, day, hour=12):
+    return datetime(year, month, day, hour, tzinfo=dt_timezone.utc)
+
+
+class MechanicLoadReportTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.busy = Mechanic.objects.create(name="Busy", specialization="Engines")
+        cls.idle = Mechanic.objects.create(name="Idle", specialization="Brakes")
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+        # Inside the period: 2 created/confirmed + 1 cancelled.
+        cls._booking(cls.busy, aware(2030, 1, 12), Booking.Status.CREATED)
+        cls._booking(cls.busy, aware(2030, 1, 14), Booking.Status.CONFIRMED)
+        cls._booking(cls.busy, aware(2030, 1, 16), Booking.Status.CANCELLED)
+        # Outside the period: must be ignored.
+        cls._booking(cls.busy, aware(2030, 1, 5), Booking.Status.CANCELLED)
+        cls._booking(cls.busy, aware(2030, 1, 25), Booking.Status.COMPLETED)
+
+    @classmethod
+    def _booking(cls, mechanic, start, status):
+        return Booking.objects.create(
+            client=cls.client_user,
+            mechanic=mechanic,
+            service=cls.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            status=status,
+            price=cls.service.price,
+        )
+
+    def _rows(self, params=None):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(JSON_URL, params or PERIOD)
+        self.assertEqual(response.status_code, 200)
+        return {row["mechanic_id"]: row for row in response.data["results"]}
+
+    def test_mechanic_without_bookings_is_present_with_zeros(self):
+        rows = self._rows()
+        self.assertIn(self.idle.id, rows)
+        self.assertEqual(rows[self.idle.id]["total_bookings"], 0)
+        self.assertEqual(rows[self.idle.id]["cancelled_bookings"], 0)
+
+    def test_cancellations_are_counted(self):
+        rows = self._rows()
+        self.assertEqual(rows[self.busy.id]["total_bookings"], 3)
+        self.assertEqual(rows[self.busy.id]["cancelled_bookings"], 1)
+
+    def test_bookings_outside_period_are_ignored(self):
+        rows = self._rows({"from": "2030-03-01", "to": "2030-03-10"})
+        self.assertEqual(rows[self.busy.id]["total_bookings"], 0)
+        self.assertEqual(rows[self.busy.id]["cancelled_bookings"], 0)
+
+    def test_invalid_dates_return_400(self):
+        self.client.force_authenticate(self.admin)
+        cases = [
+            {},
+            {"from": "2030-01-10"},
+            {"from": "not-a-date", "to": "2030-01-20"},
+            {"from": "2030-01-10", "to": "2030-13-45"},
+            {"from": "2030-01-20", "to": "2030-01-10"},
+        ]
+        for params in cases:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(JSON_URL, params).status_code, 400)
+                self.assertEqual(self.client.get(CSV_URL, params).status_code, 400)
+
+    def test_csv_content_type_and_body(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(CSV_URL, PERIOD)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response["Content-Type"].startswith("text/csv"))
+        self.assertIn("attachment", response["Content-Disposition"])
+
+        parsed = list(csv.reader(io.StringIO(response.content.decode("utf-8"))))
+        self.assertEqual(
+            parsed[0],
+            ["mechanic_id", "mechanic_name", "total_bookings", "cancelled_bookings"],
+        )
+        by_id = {int(row[0]): row for row in parsed[1:]}
+        self.assertEqual(by_id[self.busy.id][2:], ["3", "1"])
+        self.assertEqual(by_id[self.idle.id][2:], ["0", "0"])
+
+    def test_client_gets_403(self):
+        self.client.force_authenticate(self.client_user)
+        self.assertEqual(self.client.get(JSON_URL, PERIOD).status_code, 403)
+        self.assertEqual(self.client.get(CSV_URL, PERIOD).status_code, 403)
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_reports
+```
+
+> Tokens: 15k sent, 2.3k received. Cost: $0.05 message, $0.15 session.  
+> backend/bookings/reports.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/tests_reports.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/bookings/tests_reports.py  
+> Applied edit to backend/bookings/reports.py  
+> Applied edit to backend/config/urls.py  
+> Commit bb40296 feat: add admin mechanic load report with JSON and CSV endpoints  
+> cd backend && python manage.py test bookings.tests_reports  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
