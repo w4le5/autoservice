@@ -8998,3 +8998,654 @@ docs/SPEC.md
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-08 09:36:34
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/09-race.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 82 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added tasks/09-race.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из task09-race.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, пом пиши правки.  
+
+No existing files need editing for this task. Both deliverables are new files:
+
+1. `backend/bookings/tests_race.py`: a `TransactionTestCase` that runs 10 threads calling `create_booking`.
+2. `scripts/race_test.js`: a Node 22 script that sends 10 parallel `POST /api/bookings/` requests.
+
+I haven't seen the code these files depend on, and I don't want to guess at it. Please add these files to the chat as read-only context:
+
+- `backend/bookings/serializers.py`: I need the exact request body field names for `POST /api/bookings/` (for example `mechanic` vs `mechanic_id`, and the `start_at` format) so the Node script sends a valid payload.
+- `backend/bookings/services.py`: I need the exact behavior of `create_booking` and `SlotTakenError`, and whether it locks rows or relies on a constraint, so the test catches the right exception.
+- `backend/bookings/tests.py`: I'll reuse its fixture conventions (how users, service, mechanic and `MechanicService` are created) so the new test matches the existing style.
+
+Once they're added, I'll write both files.
+
+> Tokens: 10.0k sent, 255 received. Cost: $0.02 message, $0.02 session.  
+> backend/bookings/serializers.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/services.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/tests.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+No existing files need editing, so I'm creating both deliverables as new files.
+
+- `backend/bookings/tests_race.py` is a `TransactionTestCase`. Ten threads wait on a barrier and then call `create_booking` for the same mechanic and slot, each with a different client. Each thread closes its DB connections in a `finally` block. The test expects exactly one booking and one `BookingEvent` in the DB, and `SlotTakenError` in the other nine threads. `TransactionTestCase` is required because the threads need to see committed data, and it runs against the project's MySQL database.
+- `scripts/race_test.js` needs no dependencies and uses the built-in `fetch` in Node 22. It logs in as a client, then sends 10 identical `POST /api/bookings/` requests through `Promise.all` and prints the count per status code. Credentials come from `--username`/`--password` or the `RACE_USERNAME`/`RACE_PASSWORD` env vars. If `--mechanic` and `--service` aren't given, the script picks the first mechanic that offers a service. The slot defaults to a random future day at 10:00 UTC, so reruns don't collide with earlier runs. The script exits with code 1 if the result isn't 201 x1 and 409 x9.
+
+backend/bookings/tests_race.py
+```python
+<<<<<<< SEARCH
+=======
+import threading
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.db import connections
+from django.test import TransactionTestCase
+from django.utils import timezone
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+from .services import SlotTakenError, create_booking
+
+User = get_user_model()
+
+THREADS = 10
+JOIN_TIMEOUT = 60
+
+
+class ConcurrentBookingTests(TransactionTestCase):
+    """Real concurrency: threads commit in separate DB connections,
+    so this must be a TransactionTestCase (not wrapped in one transaction)."""
+
+    def setUp(self):
+        self.clients = [
+            User.objects.create_user(
+                username=f"race_client_{i}", password="pw", role=User.Role.CLIENT
+            )
+            for i in range(THREADS)
+        ]
+        self.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        self.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        MechanicService.objects.create(
+            mechanic=self.mechanic, service=self.service
+        )
+        self.start_at = (timezone.now() + timedelta(days=3)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+
+    def _worker(self, client, barrier, results):
+        try:
+            barrier.wait(timeout=10)
+            booking = create_booking(
+                client=client,
+                mechanic=self.mechanic,
+                service=self.service,
+                start_at=self.start_at,
+            )
+            results.append(("created", booking.pk))
+        except SlotTakenError:
+            results.append(("conflict", None))
+        except Exception as exc:  # noqa: BLE001 - reported by the assertions
+            results.append(("error", repr(exc)))
+        finally:
+            # Each thread has its own DB connection: close it explicitly.
+            connections.close_all()
+
+    def test_ten_simultaneous_bookings_create_exactly_one(self):
+        barrier = threading.Barrier(THREADS)
+        results = []
+        threads = [
+            threading.Thread(
+                target=self._worker, args=(client, barrier, results)
+            )
+            for client in self.clients
+        ]
+
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=JOIN_TIMEOUT)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "Some threads did not finish in time",
+        )
+        self.assertEqual(len(results), THREADS, results)
+
+        outcomes = [kind for kind, _ in results]
+        errors = [value for kind, value in results if kind == "error"]
+        self.assertEqual(errors, [], "Unexpected errors in threads")
+        self.assertEqual(outcomes.count("created"), 1, results)
+        self.assertEqual(outcomes.count("conflict"), THREADS - 1, results)
+
+        self.assertEqual(
+            Booking.objects.filter(mechanic=self.mechanic).count(), 1
+        )
+        self.assertEqual(BookingEvent.objects.count(), 1)
+>>>>>>> REPLACE
+```
+
+scripts/race_test.js
+```javascript
+<<<<<<< SEARCH
+=======
+#!/usr/bin/env node
+// Race test for POST /api/bookings/ (Node 22+, no dependencies).
+//
+// Logs in as a client, then sends 10 identical booking requests at once and
+// prints how many responses came back for each status code.
+// Expected: 201 x1, 409 x9.
+//
+// Usage:
+//   node scripts/race_test.js --username client --password password
+//
+// Options (flag, or environment variable):
+//   --username  RACE_USERNAME   client login (required)
+//   --password  RACE_PASSWORD   client password (required)
+//   --url       API_URL         API base URL (default http://localhost:8000)
+//   --mechanic  RACE_MECHANIC   mechanic id (default: first mechanic with services)
+//   --service   RACE_SERVICE    service id (default: first service of that mechanic)
+//   --start-at  RACE_START_AT   ISO datetime (default: random future day, 10:00 UTC)
+//   --requests  RACE_REQUESTS   number of parallel requests (default 10)
+
+const REQUESTS_DEFAULT = 10;
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("--")) continue;
+    const eq = token.indexOf("=");
+    if (eq !== -1) {
+      args[token.slice(2, eq)] = token.slice(eq + 1);
+    } else {
+      args[token.slice(2)] = argv[i + 1];
+      i++;
+    }
+  }
+  return args;
+}
+
+const args = parseArgs(process.argv.slice(2));
+
+const config = {
+  baseUrl: (args.url ?? process.env.API_URL ?? "http://localhost:8000").replace(
+    /\/+$/,
+    "",
+  ),
+  username: args.username ?? process.env.RACE_USERNAME,
+  password: args.password ?? process.env.RACE_PASSWORD,
+  mechanic: args.mechanic ?? process.env.RACE_MECHANIC,
+  service: args.service ?? process.env.RACE_SERVICE,
+  startAt: args["start-at"] ?? process.env.RACE_START_AT,
+  requests: Number(
+    args.requests ?? process.env.RACE_REQUESTS ?? REQUESTS_DEFAULT,
+  ),
+};
+
+function fail(message) {
+  console.error(message);
+  process.exit(2);
+}
+
+if (!config.username || !config.password) {
+  fail(
+    "Username and password are required: use --username/--password " +
+      "or RACE_USERNAME/RACE_PASSWORD.",
+  );
+}
+if (!Number.isInteger(config.requests) || config.requests < 1) {
+  fail("--requests must be a positive integer.");
+}
+
+async function login() {
+  const response = await fetch(`${config.baseUrl}/api/auth/login/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: config.username,
+      password: config.password,
+    }),
+  });
+  if (!response.ok) {
+    fail(`Login failed: HTTP ${response.status} ${await response.text()}`);
+  }
+  const data = await response.json();
+  return data.access;
+}
+
+async function discoverTarget(token) {
+  const response = await fetch(`${config.baseUrl}/api/mechanics/`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    fail(`Cannot list mechanics: HTTP ${response.status}`);
+  }
+  const data = await response.json();
+  const mechanics = Array.isArray(data) ? data : (data.results ?? []);
+  const mechanic = mechanics.find(
+    (m) => Array.isArray(m.services) && m.services.length > 0,
+  );
+  if (!mechanic) {
+    fail("No mechanic with services found: pass --mechanic and --service.");
+  }
+  const first = mechanic.services[0];
+  return {
+    mechanic: mechanic.id,
+    service: typeof first === "object" ? first.id : first,
+  };
+}
+
+function defaultStartAt() {
+  // Random day 30..330 days ahead so repeated runs rarely hit the same slot.
+  const offsetDays = 30 + Math.floor(Math.random() * 300);
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  date.setUTCHours(10, 0, 0, 0);
+  return date.toISOString();
+}
+
+async function main() {
+  const token = await login();
+
+  let { mechanic, service } = config;
+  if (!mechanic || !service) {
+    const discovered = await discoverTarget(token);
+    mechanic = mechanic ?? discovered.mechanic;
+    service = service ?? discovered.service;
+  }
+  const startAt = config.startAt ?? defaultStartAt();
+
+  const payload = JSON.stringify({
+    mechanic: Number(mechanic),
+    service: Number(service),
+    start_at: startAt,
+    comment: "race test",
+  });
+
+  console.log(
+    `Sending ${config.requests} requests: mechanic=${mechanic} ` +
+      `service=${service} start_at=${startAt}`,
+  );
+
+  const send = () =>
+    fetch(`${config.baseUrl}/api/bookings/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: payload,
+    })
+      .then((response) => String(response.status))
+      .catch(() => "network_error");
+
+  const statuses = await Promise.all(
+    Array.from({ length: config.requests }, send),
+  );
+
+  const counts = {};
+  for (const status of statuses) {
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+
+  console.log("Responses by status code:");
+  for (const status of Object.keys(counts).sort()) {
+    console.log(`  ${status} x${counts[status]}`);
+  }
+
+  const expectedConflicts = config.requests - 1;
+  const ok = counts["201"] === 1 && counts["409"] === expectedConflicts;
+  console.log(
+    ok
+      ? "OK: exactly one booking was created."
+      : `FAIL: expected 201 x1 and 409 x${expectedConflicts}.`,
+  );
+  process.exit(ok ? 0 : 1);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(2);
+});
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_race
+node scripts/race_test.js --username client --password password
+```
+
+> Tokens: 12k sent, 2.4k received. Cost: $0.05 message, $0.07 session.  
+> backend/manage.py  
+> Please answer with one of: yes, no, skip, all, don't  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` doesn't need any changes. I only use it to run the test (`python manage.py test`). Both deliverables are still new files, and no other files are needed. Since you haven't confirmed the earlier edits were applied, here they are again.
+
+- `backend/bookings/tests_race.py` is a `TransactionTestCase`. Ten threads wait on a barrier, then call `create_booking` for the same mechanic and slot, each with a different client. Each thread closes its DB connections in `finally`. The test expects exactly one `Booking`, one `BookingEvent`, one success and nine `SlotTakenError`s.
+- `scripts/race_test.js` uses Node 22 and the built-in `fetch`, with no dependencies. It logs in with credentials from `--username`/`--password` or `RACE_USERNAME`/`RACE_PASSWORD`. It then fires 10 identical `POST /api/bookings/` requests via `Promise.all` and prints the count per status code. It exits with code 1 if the result isn't 201 x1 and 409 x9.
+
+backend/bookings/tests_race.py
+```python
+<<<<<<< SEARCH
+=======
+import threading
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.db import connections
+from django.test import TransactionTestCase
+from django.utils import timezone
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+from .services import SlotTakenError, create_booking
+
+User = get_user_model()
+
+THREADS = 10
+JOIN_TIMEOUT = 60
+
+
+class ConcurrentBookingTests(TransactionTestCase):
+    """Real concurrency: threads commit in separate DB connections,
+    so this must be a TransactionTestCase (not wrapped in one transaction)."""
+
+    def setUp(self):
+        self.clients = [
+            User.objects.create_user(
+                username=f"race_client_{i}", password="pw", role=User.Role.CLIENT
+            )
+            for i in range(THREADS)
+        ]
+        self.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        self.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        MechanicService.objects.create(
+            mechanic=self.mechanic, service=self.service
+        )
+        self.start_at = (timezone.now() + timedelta(days=3)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+
+    def _worker(self, client, barrier, results):
+        try:
+            barrier.wait(timeout=10)
+            booking = create_booking(
+                client=client,
+                mechanic=self.mechanic,
+                service=self.service,
+                start_at=self.start_at,
+            )
+            results.append(("created", booking.pk))
+        except SlotTakenError:
+            results.append(("conflict", None))
+        except Exception as exc:  # noqa: BLE001 - reported by the assertions
+            results.append(("error", repr(exc)))
+        finally:
+            # Each thread has its own DB connection: close it explicitly.
+            connections.close_all()
+
+    def test_ten_simultaneous_bookings_create_exactly_one(self):
+        barrier = threading.Barrier(THREADS)
+        results = []
+        threads = [
+            threading.Thread(
+                target=self._worker, args=(client, barrier, results)
+            )
+            for client in self.clients
+        ]
+
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=JOIN_TIMEOUT)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "Some threads did not finish in time",
+        )
+        self.assertEqual(len(results), THREADS, results)
+
+        outcomes = [kind for kind, _ in results]
+        errors = [value for kind, value in results if kind == "error"]
+        self.assertEqual(errors, [], "Unexpected errors in threads")
+        self.assertEqual(outcomes.count("created"), 1, results)
+        self.assertEqual(outcomes.count("conflict"), THREADS - 1, results)
+
+        self.assertEqual(
+            Booking.objects.filter(mechanic=self.mechanic).count(), 1
+        )
+        self.assertEqual(BookingEvent.objects.count(), 1)
+>>>>>>> REPLACE
+```
+
+scripts/race_test.js
+```javascript
+<<<<<<< SEARCH
+=======
+#!/usr/bin/env node
+// Race test for POST /api/bookings/ (Node 22+, no dependencies).
+//
+// Logs in as a client, then sends 10 identical booking requests at once and
+// prints how many responses came back for each status code.
+// Expected: 201 x1, 409 x9.
+//
+// Usage:
+//   node scripts/race_test.js --username client --password password
+//
+// Options (flag, or environment variable):
+//   --username  RACE_USERNAME   client login (required)
+//   --password  RACE_PASSWORD   client password (required)
+//   --url       API_URL         API base URL (default http://localhost:8000)
+//   --mechanic  RACE_MECHANIC   mechanic id (default: first mechanic with services)
+//   --service   RACE_SERVICE    service id (default: first service of that mechanic)
+//   --start-at  RACE_START_AT   ISO datetime (default: random future day, 10:00 UTC)
+//   --requests  RACE_REQUESTS   number of parallel requests (default 10)
+
+const REQUESTS_DEFAULT = 10;
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("--")) continue;
+    const eq = token.indexOf("=");
+    if (eq !== -1) {
+      args[token.slice(2, eq)] = token.slice(eq + 1);
+    } else {
+      args[token.slice(2)] = argv[i + 1];
+      i++;
+    }
+  }
+  return args;
+}
+
+const args = parseArgs(process.argv.slice(2));
+
+const config = {
+  baseUrl: (args.url ?? process.env.API_URL ?? "http://localhost:8000").replace(
+    /\/+$/,
+    "",
+  ),
+  username: args.username ?? process.env.RACE_USERNAME,
+  password: args.password ?? process.env.RACE_PASSWORD,
+  mechanic: args.mechanic ?? process.env.RACE_MECHANIC,
+  service: args.service ?? process.env.RACE_SERVICE,
+  startAt: args["start-at"] ?? process.env.RACE_START_AT,
+  requests: Number(
+    args.requests ?? process.env.RACE_REQUESTS ?? REQUESTS_DEFAULT,
+  ),
+};
+
+function fail(message) {
+  console.error(message);
+  process.exit(2);
+}
+
+if (!config.username || !config.password) {
+  fail(
+    "Username and password are required: use --username/--password " +
+      "or RACE_USERNAME/RACE_PASSWORD.",
+  );
+}
+if (!Number.isInteger(config.requests) || config.requests < 1) {
+  fail("--requests must be a positive integer.");
+}
+
+async function login() {
+  const response = await fetch(`${config.baseUrl}/api/auth/login/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: config.username,
+      password: config.password,
+    }),
+  });
+  if (!response.ok) {
+    fail(`Login failed: HTTP ${response.status} ${await response.text()}`);
+  }
+  const data = await response.json();
+  return data.access;
+}
+
+async function discoverTarget(token) {
+  const response = await fetch(`${config.baseUrl}/api/mechanics/`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    fail(`Cannot list mechanics: HTTP ${response.status}`);
+  }
+  const data = await response.json();
+  const mechanics = Array.isArray(data) ? data : (data.results ?? []);
+  const mechanic = mechanics.find(
+    (m) => Array.isArray(m.services) && m.services.length > 0,
+  );
+  if (!mechanic) {
+    fail("No mechanic with services found: pass --mechanic and --service.");
+  }
+  const first = mechanic.services[0];
+  return {
+    mechanic: mechanic.id,
+    service: typeof first === "object" ? first.id : first,
+  };
+}
+
+function defaultStartAt() {
+  // Random day 30..330 days ahead so repeated runs rarely hit the same slot.
+  const offsetDays = 30 + Math.floor(Math.random() * 300);
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  date.setUTCHours(10, 0, 0, 0);
+  return date.toISOString();
+}
+
+async function main() {
+  const token = await login();
+
+  let { mechanic, service } = config;
+  if (!mechanic || !service) {
+    const discovered = await discoverTarget(token);
+    mechanic = mechanic ?? discovered.mechanic;
+    service = service ?? discovered.service;
+  }
+  const startAt = config.startAt ?? defaultStartAt();
+
+  const payload = JSON.stringify({
+    mechanic: Number(mechanic),
+    service: Number(service),
+    start_at: startAt,
+    comment: "race test",
+  });
+
+  console.log(
+    `Sending ${config.requests} requests: mechanic=${mechanic} ` +
+      `service=${service} start_at=${startAt}`,
+  );
+
+  const send = () =>
+    fetch(`${config.baseUrl}/api/bookings/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: payload,
+    })
+      .then((response) => String(response.status))
+      .catch(() => "network_error");
+
+  const statuses = await Promise.all(
+    Array.from({ length: config.requests }, send),
+  );
+
+  const counts = {};
+  for (const status of statuses) {
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+
+  console.log("Responses by status code:");
+  for (const status of Object.keys(counts).sort()) {
+    console.log(`  ${status} x${counts[status]}`);
+  }
+
+  const expectedConflicts = config.requests - 1;
+  const ok = counts["201"] === 1 && counts["409"] === expectedConflicts;
+  console.log(
+    ok
+      ? "OK: exactly one booking was created."
+      : `FAIL: expected 201 x1 and 409 x${expectedConflicts}.`,
+  );
+  process.exit(ok ? 0 : 1);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(2);
+});
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_race
+node scripts/race_test.js --username client --password password
+```
+
+> Tokens: 14k sent, 2.3k received. Cost: $0.05 message, $0.12 session.  
+> backend/bookings/tests_race.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> scripts/race_test.js  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to scripts/race_test.js  
+> Applied edit to backend/bookings/tests_race.py  
+> Commit 1abfbdd chore: add concurrent booking race test and Node race script  
+> cd backend && python manage.py test bookings.tests_race        
+node scripts/race_test.js --username client --password password  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
