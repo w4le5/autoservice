@@ -59,7 +59,7 @@
     - `id`: BigInt (Primary Key, Auto-increment)
     - `booking_id`: BigInt (Foreign Key to `bookings`, Not Null)
     - `actor_id`: BigInt (Foreign Key to `users`, Not Null)
-    - `from_status`: VarChar(20) (Not Null)
+    - `from_status`: VarChar(20) (Nullable, NULL for the booking creation event)
     - `to_status`: VarChar(20) (Not Null)
     - `note`: Text (Nullable)
     - `created_at`: DateTime (Auto-now-add)
