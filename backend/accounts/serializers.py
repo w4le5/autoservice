@@ -69,3 +69,22 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
+
+
+class AdminUserUpdateSerializer(serializers.ModelSerializer):
+    """Admin-only update of a user's `role` and `is_active`."""
+
+    class Meta:
+        model = User
+        fields = ("role", "is_active")
+
+    def validate_is_active(self, value):
+        request = self.context.get("request")
+        if (
+            not value
+            and request is not None
+            and self.instance is not None
+            and self.instance.pk == request.user.pk
+        ):
+            raise serializers.ValidationError("You cannot block yourself.")
+        return value

@@ -1,9 +1,10 @@
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
 
 from catalog.models import Mechanic, MechanicService, Service
 
-from .models import Booking
+from .models import Booking, BookingEvent
 
 
 class BookingCreateSerializer(serializers.Serializer):
@@ -64,5 +65,35 @@ class BookingSerializer(serializers.ModelSerializer):
             "comment",
             "created_at",
             "updated_at",
+        )
+        read_only_fields = fields
+
+
+class EventActorSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = get_user_model()
+        fields = ("id", "username", "role")
+        read_only_fields = fields
+
+
+class AdminBookingEventSerializer(serializers.ModelSerializer):
+    """One row of the action journal: who, when, which booking, from -> to."""
+
+    actor = EventActorSerializer(read_only=True)
+    mechanic = serializers.CharField(source="booking.mechanic.name", read_only=True)
+    service = serializers.CharField(source="booking.service.name", read_only=True)
+
+    class Meta:
+        model = BookingEvent
+        fields = (
+            "id",
+            "booking",
+            "actor",
+            "mechanic",
+            "service",
+            "from_status",
+            "to_status",
+            "note",
+            "created_at",
         )
         read_only_fields = fields

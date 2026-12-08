@@ -11,6 +11,7 @@ from bookings.views import (
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
+    path("api/admin/", include("config.admin_urls")),
     path(
         "api/bookings/<int:pk>/status/",
         BookingStatusView.as_view(),
