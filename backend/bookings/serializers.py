@@ -1,0 +1,59 @@
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking
+
+
+class BookingCreateSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/.
+
+    Only these fields are read from the body. `client`, `end_at`, `price`
+    and anything else are ignored: the server decides them.
+    """
+
+    mechanic = serializers.PrimaryKeyRelatedField(
+        queryset=Mechanic.objects.filter(is_active=True)
+    )
+    service = serializers.PrimaryKeyRelatedField(
+        queryset=Service.objects.filter(is_active=True)
+    )
+    start_at = serializers.DateTimeField()
+    comment = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+    def validate_start_at(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError("Start time must be in the future.")
+        return value
+
+    def validate(self, attrs):
+        offered = MechanicService.objects.filter(
+            mechanic=attrs["mechanic"], service=attrs["service"]
+        ).exists()
+        if not offered:
+            raise serializers.ValidationError(
+                {"service": "This mechanic does not offer the selected service."}
+            )
+        return attrs
+
+
+class BookingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = (
+            "id",
+            "client",
+            "mechanic",
+            "service",
+            "start_at",
+            "end_at",
+            "status",
+            "price",
+            "comment",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields

@@ -66,7 +66,8 @@ class BookingEvent(models.Model):
         on_delete=models.PROTECT,
         related_name="booking_events",
     )
-    from_status = models.CharField(max_length=20)
+    # NULL for the very first event (booking creation).
+    from_status = models.CharField(max_length=20, null=True, blank=True)
     to_status = models.CharField(max_length=20)
     note = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
