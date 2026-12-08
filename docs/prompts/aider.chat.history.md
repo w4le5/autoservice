@@ -7934,3 +7934,1067 @@ cd backend && python manage.py test catalog
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-08 09:21:47
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/08-booking-create.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 77 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added tasks/08-booking-create.md to the chat (read-only).  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tks/08-booking-create.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, потом пиши правки.  
+
+To implement task 08, I need these existing files added to the chat:
+
+1. `backend/bookings/views.py` is currently empty or a stub. It needs the `BookingCreateView` for `POST /api/bookings/` (client role only).
+2. `backend/config/urls.py` needs to include the new bookings URLs under `/api/bookings/`, if that isn't already done.
+3. `backend/bookings/models.py` needs checking. The task requires `BookingEvent.from_status=None`, so I need to see whether that field is nullable. If it isn't, the model must change. You would then run `makemigrations` yourself, since I don't write migration files.
+4. `backend/config/exceptions.py` determines how errors are formatted. I need to see it to return `409 {"code": "slot_taken", "detail": "..."}` consistently with the existing handler.
+
+I will create these new files myself, so you don't need to add them:
+- `backend/bookings/services.py`, with `create_booking` and a `SlotTakenError`
+- `backend/bookings/serializers.py`
+- `backend/bookings/urls.py`
+- `backend/bookings/tests.py`
+
+Please add the four files above to the chat, and I'll write the edits.
+
+> Tokens: 9.4k sent, 270 received. Cost: $0.02 message, $0.02 session.  
+> backend/bookings/models.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/views.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/exceptions.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+The `from_status` field on `BookingEvent` is currently non-nullable, but the task requires `from_status=None` for the first event. I'm making it nullable in `models.py`. You'll need to generate the migration yourself, as I don't write migration files. No other files are needed.
+
+Changes:
+1. `models.py`: `BookingEvent.from_status` becomes `null=True, blank=True`.
+2. `services.py` (new): `create_booking` and `SlotTakenError`. Inside `transaction.atomic()` the first query is `Mechanic.objects.select_for_update().get(...)`. It then checks for overlaps among `created`/`confirmed` bookings, creates the booking and creates the event. `end_at` and `price` are computed on the server.
+3. `serializers.py` (new): an input serializer and an output serializer. The input serializer validates that the mechanic is active, the service is active, the mechanic offers the service, and `start_at` is in the future. Unknown fields such as `client`, `end_at` and `price` are ignored.
+4. `views.py`: `BookingCreateView`, client role only, which maps `SlotTakenError` to a 409 with code `slot_taken`.
+5. `urls.py` (new) and `config/urls.py`: route `/api/bookings/`.
+6. `tests.py` (new): tests for the scenarios in the task.
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+    from_status = models.CharField(max_length=20)
+=======
+    # NULL for the very first event (booking creation).
+    from_status = models.CharField(max_length=20, null=True, blank=True)
+>>>>>>> REPLACE
+```
+
+backend/bookings/services.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+
+from django.db import transaction
+
+from catalog.models import Mechanic
+
+from .models import Booking, BookingEvent
+
+ACTIVE_STATUSES = (Booking.Status.CREATED, Booking.Status.CONFIRMED)
+
+
+class SlotTakenError(Exception):
+    """The mechanic already has an active booking overlapping the interval."""
+
+
+def create_booking(*, client, mechanic, service, start_at, comment=None):
+    """Create a booking, protecting the mechanic's schedule from double booking.
+
+    The mechanic row is locked first, so concurrent requests for the same
+    mechanic are serialized and the overlap check below is reliable.
+    """
+    with transaction.atomic():
+        locked_mechanic = Mechanic.objects.select_for_update().get(pk=mechanic.pk)
+
+        end_at = start_at + timedelta(minutes=service.duration_min)
+
+        overlap_exists = Booking.objects.filter(
+            mechanic=locked_mechanic,
+            status__in=ACTIVE_STATUSES,
+            start_at__lt=end_at,
+            end_at__gt=start_at,
+        ).exists()
+        if overlap_exists:
+            raise SlotTakenError()
+
+        booking = Booking.objects.create(
+            client=client,
+            mechanic=locked_mechanic,
+            service=service,
+            start_at=start_at,
+            end_at=end_at,
+            status=Booking.Status.CREATED,
+            price=service.price,
+            comment=comment,
+        )
+        BookingEvent.objects.create(
+            booking=booking,
+            actor=client,
+            from_status=None,
+            to_status=Booking.Status.CREATED,
+        )
+    return booking
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+=======
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking
+
+
+class BookingCreateSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/.
+
+    Only these fields are read from the body. `client`, `end_at`, `price`
+    and anything else are ignored: the server decides them.
+    """
+
+    mechanic = serializers.PrimaryKeyRelatedField(
+        queryset=Mechanic.objects.filter(is_active=True)
+    )
+    service = serializers.PrimaryKeyRelatedField(
+        queryset=Service.objects.filter(is_active=True)
+    )
+    start_at = serializers.DateTimeField()
+    comment = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+    def validate_start_at(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError("Start time must be in the future.")
+        return value
+
+    def validate(self, attrs):
+        offered = MechanicService.objects.filter(
+            mechanic=attrs["mechanic"], service=attrs["service"]
+        ).exists()
+        if not offered:
+            raise serializers.ValidationError(
+                {"service": "This mechanic does not offer the selected service."}
+            )
+        return attrs
+
+
+class BookingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = (
+            "id",
+            "client",
+            "mechanic",
+            "service",
+            "start_at",
+            "end_at",
+            "status",
+            "price",
+            "comment",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+# Booking API views will be added in the booking tasks.
+=======
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .serializers import BookingCreateSerializer, BookingSerializer
+from .services import SlotTakenError, create_booking
+
+
+class SlotTaken(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Это время у механика уже занято"
+    default_code = "slot_taken"
+
+
+class BookingCreateView(APIView):
+    """POST /api/bookings/ — create a booking (client role only)."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request):
+        serializer = BookingCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            booking = create_booking(client=request.user, **serializer.validated_data)
+        except SlotTakenError:
+            raise SlotTaken()
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+>>>>>>> REPLACE
+```
+
+backend/bookings/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.urls import path
+
+from .views import BookingCreateView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/bookings/", include("bookings.urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+
+User = get_user_model()
+URL = "/api/bookings/"
+
+
+class BookingCreateTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.other_client = User.objects.create_user(
+            username="client2", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.other_service = Service.objects.create(
+            name="Brake Repair", duration_min=90, price=Decimal("120.00")
+        )
+        cls.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        MechanicService.objects.create(mechanic=cls.mechanic, service=cls.service)
+        cls.base = (timezone.now() + timedelta(days=3)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+
+    def setUp(self):
+        self.client.force_authenticate(self.client_user)
+
+    def _at(self, hours=0, minutes=0):
+        return self.base + timedelta(hours=hours, minutes=minutes)
+
+    def _payload(self, start, **extra):
+        data = {
+            "mechanic": self.mechanic.pk,
+            "service": self.service.pk,
+            "start_at": start.isoformat(),
+            "comment": "please be quick",
+        }
+        data.update(extra)
+        return data
+
+    def _existing(self, start, end, status=Booking.Status.CREATED):
+        return Booking.objects.create(
+            client=self.other_client,
+            mechanic=self.mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=end,
+            status=status,
+            price=self.service.price,
+        )
+
+    def test_create_success_sets_end_at_price_and_event(self):
+        start = self._at()
+        response = self.client.post(URL, self._payload(start), format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        booking = Booking.objects.get(pk=response.data["id"])
+        self.assertEqual(booking.client, self.client_user)
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+        self.assertEqual(booking.end_at, start + timedelta(minutes=60))
+        self.assertEqual(booking.price, Decimal("50.00"))
+        self.assertEqual(booking.comment, "please be quick")
+
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertIsNone(event.from_status)
+        self.assertEqual(event.to_status, Booking.Status.CREATED)
+        self.assertEqual(event.actor, self.client_user)
+
+    def test_overlap_returns_409(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            self.url if False else URL,
+            self._payload(self._at(minutes=30)),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "slot_taken")
+        self.assertEqual(response.data["detail"], "Это время у механика уже занято")
+        self.assertEqual(Booking.objects.count(), 1)
+
+    def test_back_to_back_after_existing_is_allowed(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            URL, self._payload(self._at(hours=1)), format="json"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_back_to_back_before_existing_is_allowed(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            URL, self._payload(self._at(hours=-1)), format="json"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_cancelled_booking_does_not_block(self):
+        self._existing(
+            self._at(), self._at(hours=1), status=Booking.Status.CANCELLED
+        )
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_confirmed_booking_blocks(self):
+        self._existing(
+            self._at(), self._at(hours=1), status=Booking.Status.CONFIRMED
+        )
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_body_client_end_at_and_price_are_ignored(self):
+        start = self._at()
+        payload = self._payload(
+            start,
+            client=self.other_client.pk,
+            client_id=self.other_client.pk,
+            end_at=(start + timedelta(hours=5)).isoformat(),
+            price="1.00",
+        )
+
+        response = self.client.post(URL, payload, format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        booking = Booking.objects.get(pk=response.data["id"])
+        self.assertEqual(booking.client, self.client_user)
+        self.assertEqual(booking.end_at, start + timedelta(minutes=60))
+        self.assertEqual(booking.price, Decimal("50.00"))
+
+    def test_mechanic_does_not_offer_service_returns_400(self):
+        payload = self._payload(self._at(), service=self.other_service.pk)
+
+        response = self.client.post(URL, payload, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Booking.objects.exists())
+
+    def test_inactive_mechanic_returns_400(self):
+        inactive = Mechanic.objects.create(
+            name="Off", specialization="None", is_active=False
+        )
+        MechanicService.objects.create(mechanic=inactive, service=self.service)
+
+        response = self.client.post(
+            URL, self._payload(self._at(), mechanic=inactive.pk), format="json"
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_start_in_the_past_returns_400(self):
+        past = timezone.now() - timedelta(hours=1)
+
+        response = self.client.post(URL, self._payload(past), format="json")
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_without_token_returns_401(self):
+        self.client.force_authenticate(None)
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_non_client_role_returns_403(self):
+        self.client.force_authenticate(self.mechanic_user)
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 403)
+>>>>>>> REPLACE
+```
+
+I left a leftover `self.url if False else URL` in `test_overlap_returns_409`. It evaluates to `URL`, but the test should read cleanly, so here's the fix:
+
+backend/bookings/tests.py
+```python
+<<<<<<< SEARCH
+        response = self.client.post(
+            self.url if False else URL,
+            self._payload(self._at(minutes=30)),
+            format="json",
+        )
+=======
+        response = self.client.post(
+            URL, self._payload(self._at(minutes=30)), format="json"
+        )
+>>>>>>> REPLACE
+```
+
+Run these yourself, since the model change needs a migration:
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py migrate
+python backend/manage.py test bookings
+```
+
+> Tokens: 10k sent, 3.0k received. Cost: $0.05 message, $0.07 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` doesn't need any changes. It's the standard Django entry point and already loads `config.settings`. The edits from my previous message are the full implementation of task 08, and no other files need to be added.
+
+Per your conventions, I haven't written the migration by hand or run anything. The only schema change is `BookingEvent.from_status` becoming nullable, so you need to generate and apply that migration yourself:
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py migrate
+python backend/manage.py test bookings
+```
+
+> Tokens: 14k sent, 116 received. Cost: $0.03 message, $0.10 session.  
+> python backend/manage.py makemigrations bookings
+python backend/manage.py migrate                
+python backend/manage.py test bookings  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+Here are all the edits again, in full. The `tests.py` block no longer contains the leftover `self.url if False else URL` expression.
+
+The changes:
+1. `models.py`: `BookingEvent.from_status` becomes nullable.
+2. `services.py` (new): `create_booking` and `SlotTakenError`.
+3. `serializers.py` (new): input and output serializers.
+4. `views.py`: `BookingCreateView` and the 409 `slot_taken` exception.
+5. `urls.py` (new) and `config/urls.py`: routing.
+6. `tests.py` (new): tests for the scenarios in the task.
+
+backend/bookings/models.py
+```python
+<<<<<<< SEARCH
+    from_status = models.CharField(max_length=20)
+=======
+    # NULL for the very first event (booking creation).
+    from_status = models.CharField(max_length=20, null=True, blank=True)
+>>>>>>> REPLACE
+```
+
+backend/bookings/services.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+
+from django.db import transaction
+
+from catalog.models import Mechanic
+
+from .models import Booking, BookingEvent
+
+ACTIVE_STATUSES = (Booking.Status.CREATED, Booking.Status.CONFIRMED)
+
+
+class SlotTakenError(Exception):
+    """The mechanic already has an active booking overlapping the interval."""
+
+
+def create_booking(*, client, mechanic, service, start_at, comment=None):
+    """Create a booking, protecting the mechanic's schedule from double booking.
+
+    The mechanic row is locked first, so concurrent requests for the same
+    mechanic are serialized and the overlap check below is reliable.
+    """
+    with transaction.atomic():
+        locked_mechanic = Mechanic.objects.select_for_update().get(pk=mechanic.pk)
+
+        end_at = start_at + timedelta(minutes=service.duration_min)
+
+        overlap_exists = Booking.objects.filter(
+            mechanic=locked_mechanic,
+            status__in=ACTIVE_STATUSES,
+            start_at__lt=end_at,
+            end_at__gt=start_at,
+        ).exists()
+        if overlap_exists:
+            raise SlotTakenError()
+
+        booking = Booking.objects.create(
+            client=client,
+            mechanic=locked_mechanic,
+            service=service,
+            start_at=start_at,
+            end_at=end_at,
+            status=Booking.Status.CREATED,
+            price=service.price,
+            comment=comment,
+        )
+        BookingEvent.objects.create(
+            booking=booking,
+            actor=client,
+            from_status=None,
+            to_status=Booking.Status.CREATED,
+        )
+    return booking
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+=======
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking
+
+
+class BookingCreateSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/.
+
+    Only these fields are read from the body. `client`, `end_at`, `price`
+    and anything else are ignored: the server decides them.
+    """
+
+    mechanic = serializers.PrimaryKeyRelatedField(
+        queryset=Mechanic.objects.filter(is_active=True)
+    )
+    service = serializers.PrimaryKeyRelatedField(
+        queryset=Service.objects.filter(is_active=True)
+    )
+    start_at = serializers.DateTimeField()
+    comment = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+    def validate_start_at(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError("Start time must be in the future.")
+        return value
+
+    def validate(self, attrs):
+        offered = MechanicService.objects.filter(
+            mechanic=attrs["mechanic"], service=attrs["service"]
+        ).exists()
+        if not offered:
+            raise serializers.ValidationError(
+                {"service": "This mechanic does not offer the selected service."}
+            )
+        return attrs
+
+
+class BookingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = (
+            "id",
+            "client",
+            "mechanic",
+            "service",
+            "start_at",
+            "end_at",
+            "status",
+            "price",
+            "comment",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+# Booking API views will be added in the booking tasks.
+=======
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .serializers import BookingCreateSerializer, BookingSerializer
+from .services import SlotTakenError, create_booking
+
+
+class SlotTaken(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Это время у механика уже занято"
+    default_code = "slot_taken"
+
+
+class BookingCreateView(APIView):
+    """POST /api/bookings/ — create a booking (client role only)."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request):
+        serializer = BookingCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            booking = create_booking(client=request.user, **serializer.validated_data)
+        except SlotTakenError:
+            raise SlotTaken()
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+>>>>>>> REPLACE
+```
+
+backend/bookings/urls.py
+```python
+<<<<<<< SEARCH
+=======
+from django.urls import path
+
+from .views import BookingCreateView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/bookings/", include("bookings.urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+
+User = get_user_model()
+URL = "/api/bookings/"
+
+
+class BookingCreateTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.other_client = User.objects.create_user(
+            username="client2", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.other_service = Service.objects.create(
+            name="Brake Repair", duration_min=90, price=Decimal("120.00")
+        )
+        cls.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        MechanicService.objects.create(mechanic=cls.mechanic, service=cls.service)
+        cls.base = (timezone.now() + timedelta(days=3)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+
+    def setUp(self):
+        self.client.force_authenticate(self.client_user)
+
+    def _at(self, hours=0, minutes=0):
+        return self.base + timedelta(hours=hours, minutes=minutes)
+
+    def _payload(self, start, **extra):
+        data = {
+            "mechanic": self.mechanic.pk,
+            "service": self.service.pk,
+            "start_at": start.isoformat(),
+            "comment": "please be quick",
+        }
+        data.update(extra)
+        return data
+
+    def _existing(self, start, end, status=Booking.Status.CREATED):
+        return Booking.objects.create(
+            client=self.other_client,
+            mechanic=self.mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=end,
+            status=status,
+            price=self.service.price,
+        )
+
+    def test_create_success_sets_end_at_price_and_event(self):
+        start = self._at()
+        response = self.client.post(URL, self._payload(start), format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        booking = Booking.objects.get(pk=response.data["id"])
+        self.assertEqual(booking.client, self.client_user)
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+        self.assertEqual(booking.end_at, start + timedelta(minutes=60))
+        self.assertEqual(booking.price, Decimal("50.00"))
+        self.assertEqual(booking.comment, "please be quick")
+
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertIsNone(event.from_status)
+        self.assertEqual(event.to_status, Booking.Status.CREATED)
+        self.assertEqual(event.actor, self.client_user)
+
+    def test_overlap_returns_409(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            URL, self._payload(self._at(minutes=30)), format="json"
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "slot_taken")
+        self.assertEqual(response.data["detail"], "Это время у механика уже занято")
+        self.assertEqual(Booking.objects.count(), 1)
+
+    def test_back_to_back_after_existing_is_allowed(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            URL, self._payload(self._at(hours=1)), format="json"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_back_to_back_before_existing_is_allowed(self):
+        self._existing(self._at(), self._at(hours=1))
+
+        response = self.client.post(
+            URL, self._payload(self._at(hours=-1)), format="json"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_cancelled_booking_does_not_block(self):
+        self._existing(
+            self._at(), self._at(hours=1), status=Booking.Status.CANCELLED
+        )
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_confirmed_booking_blocks(self):
+        self._existing(
+            self._at(), self._at(hours=1), status=Booking.Status.CONFIRMED
+        )
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_body_client_end_at_and_price_are_ignored(self):
+        start = self._at()
+        payload = self._payload(
+            start,
+            client=self.other_client.pk,
+            client_id=self.other_client.pk,
+            end_at=(start + timedelta(hours=5)).isoformat(),
+            price="1.00",
+        )
+
+        response = self.client.post(URL, payload, format="json")
+
+        self.assertEqual(response.status_code, 201, response.data)
+        booking = Booking.objects.get(pk=response.data["id"])
+        self.assertEqual(booking.client, self.client_user)
+        self.assertEqual(booking.end_at, start + timedelta(minutes=60))
+        self.assertEqual(booking.price, Decimal("50.00"))
+
+    def test_mechanic_does_not_offer_service_returns_400(self):
+        payload = self._payload(self._at(), service=self.other_service.pk)
+
+        response = self.client.post(URL, payload, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Booking.objects.exists())
+
+    def test_inactive_mechanic_returns_400(self):
+        inactive = Mechanic.objects.create(
+            name="Off", specialization="None", is_active=False
+        )
+        MechanicService.objects.create(mechanic=inactive, service=self.service)
+
+        response = self.client.post(
+            URL, self._payload(self._at(), mechanic=inactive.pk), format="json"
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_start_in_the_past_returns_400(self):
+        past = timezone.now() - timedelta(hours=1)
+
+        response = self.client.post(URL, self._payload(past), format="json")
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_without_token_returns_401(self):
+        self.client.force_authenticate(None)
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_non_client_role_returns_403(self):
+        self.client.force_authenticate(self.mechanic_user)
+
+        response = self.client.post(URL, self._payload(self._at()), format="json")
+
+        self.assertEqual(response.status_code, 403)
+>>>>>>> REPLACE
+```
+
+Once the edits are applied, generate the migration for the nullable `from_status` yourself, then run the tests:
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py migrate
+python backend/manage.py test bookings
+```
+
+> Tokens: 14k sent, 2.8k received. Cost: $0.06 message, $0.16 session.  
+> backend/bookings/services.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/serializers.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/urls.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/tests.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/bookings/views.py  
+> Applied edit to backend/bookings/tests.py  
+> Applied edit to backend/bookings/services.py  
+> Applied edit to backend/bookings/urls.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/bookings/models.py  
+> Applied edit to backend/bookings/serializers.py  
+> Commit 039e223 feat: add booking creation endpoint with overlap check  
+> python backend/manage.py makemigrations bookings
+python backend/manage.py migrate                
+python backend/manage.py test bookings  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
+
+# aider chat started at 2026-12-08 09:28:44
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md backend/bookings/models.py  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 81 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added backend/bookings/models.py to the chat.  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### 5 тестов в bookings.tests.BookingCreateTests падают с ошибкой:  
+#### django.db.utils.IntegrityError: (1048, "Column 'from_status' cannot be null")  
+#### в backend/bookings/services.py, create_booking, при BookingEvent.objects.create(... to_status=CREATED) — from_status там None, как и задумано по SPEC (событие создания).  
+#### Исправь модель BookingEvent: поле from_status должно допускать null. Тесты не меняй. Миграцию не пиши — сгенерирую сам.  
+> backend/bookings/services.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+No edit is needed. `BookingEvent.from_status` in `backend/bookings/models.py` already has `null=True, blank=True`:
+
+```python
+from_status = models.CharField(max_length=20, null=True, blank=True)
+```
+
+The error comes from the migration, not the model. `bookings/migrations/0001_initial.py` was most likely generated before `null=True` was added, so it still creates the column as `NOT NULL`. Django's test runner builds the test database from migrations, so MySQL rejects the `None` value.
+
+Generate a new migration that alters the column, then rerun the tests. I haven't run anything, per your conventions.
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py test bookings
+```
+
+If `makemigrations` reports "No changes detected", the existing `0001_initial.py` may already contain `null=True`. In that case, send me the contents of `backend/bookings/migrations/0001_initial.py` and check that the tests are using the same database settings you expect.
+
+> Tokens: 10k sent, 223 received. Cost: $0.02 message, $0.02 session.  
+> backend/bookings/migrations/0001_initial.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/manage.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I haven't changed anything. The migration confirms my earlier diagnosis.
+
+`backend/bookings/migrations/0001_initial.py` creates the column without `null=True`:
+
+```python
+('from_status', models.CharField(max_length=20)),
+```
+
+But `BookingEvent.from_status` in `backend/bookings/models.py` already has `null=True, blank=True`. The model and the migration have drifted apart. Django's test runner builds the test database from migrations, so MySQL creates `from_status` as `NOT NULL` and rejects the `None` from `create_booking`.
+
+Per your conventions I'm not editing the migration by hand. `makemigrations` should detect the difference and generate `0002_...` with an `AlterField` for `from_status`. After that, the tests should pass without any model or test changes.
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py test bookings
+```
+
+SPEC.md lists `from_status` as Not Null, but a nullable column is needed for the creation event, as you said. You may want to update the spec to match.
+
+> Tokens: 11k sent, 228 received. Cost: $0.02 message, $0.05 session.  
+> python backend/manage.py makemigrations bookings
+python backend/manage.py test bookings  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+I can't repeat the edits because I never proposed any. Nothing was lost on your side. `BookingEvent.from_status` in `backend/bookings/models.py` already has `null=True, blank=True`, so a SEARCH/REPLACE block there would be a no-op.
+
+The bug is in `backend/bookings/migrations/0001_initial.py`, which creates the column as `NOT NULL`. Your conventions say not to edit or write migration files by hand, and you said you'd generate the migration yourself. So the only fix is the migration that `makemigrations` produces, and it has to be run on your side:
+
+```bash
+python backend/manage.py makemigrations bookings
+python backend/manage.py test bookings
+```
+
+`makemigrations` should create `0002_...` with an `AlterField` for `from_status`. That makes the test database column nullable, and the 5 failing tests should pass without changing the model or tests.
+
+If you'd rather I edit `0001_initial.py` directly, for example because the project is still in development and you plan to recreate the database, say so explicitly. That goes against your conventions, so I won't do it without your go-ahead.
+
+> Tokens: 12k sent, 249 received. Cost: $0.03 message, $0.07 session.  
+> python backend/manage.py makemigrations bookings
+python backend/manage.py test bookings  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Обнови docs/SPEC.md: в таблице booking_events поле from_status — nullable (null для события создания брони). Больше ничего не меняй.  
+
+To make this change I need to edit `docs/SPEC.md`. It was provided earlier as a read-only reference, so it isn't added to the chat for editing, and your conventions say to wait until the files are added before writing edits.
+
+Please add `docs/SPEC.md` to the chat. Then I'll change only the `from_status` line in the `booking_events` table to this:
+
+- `from_status`: VarChar(20) (Nullable, NULL for the booking creation event)
+
+> Tokens: 12k sent, 103 received. Cost: $0.02 message, $0.10 session.  
+
+#### /add CONVENTIONS.md  
+> Moved /home/niko/Projects/autoservice/CONVENTIONS.md from read-only to editable files in the chat  
+
+#### доступ предоставлен  
+
+I'm changing only the `from_status` line in the `booking_events` table. I'm working from the earlier copy of `docs/SPEC.md`, since this message didn't include its contents.
+
+docs/SPEC.md
+```
+<<<<<<< SEARCH
+    - `from_status`: VarChar(20) (Not Null)
+=======
+    - `from_status`: VarChar(20) (Nullable, NULL for the booking creation event)
+>>>>>>> REPLACE
+```
+
+> Tokens: 12k sent, 92 received. Cost: $0.02 message, $0.12 session.  
+> docs/SPEC.md  
+> Allow edits to file that has not been added to the chat? (Y)es/(N)o [Yes]: y  
+> Applied edit to docs/SPEC.md  
+> Commit d3f781e docs: сделать from_status в booking_events nullable  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
