@@ -9649,3 +9649,962 @@ node scripts/race_test.js --username client --password password
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-08 09:44:51
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/10-statuses.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 84 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added tasks/10-statuses.md to the chat (read-only).  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из task10-statuses.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, пом пиши правки.  
+
+To complete `tasks/10-statuses.md`, these are the files I need to change.
+
+**Existing files, please add them to the chat:**
+1. `backend/bookings/views.py`: add the views for `POST /api/bookings/{id}/status/` and `POST /api/bookings/{id}/cancel/`. They return 404 for another user's booking, call the logic from `status.py`, and map errors to 403/409.
+2. `backend/bookings/serializers.py`: add an input serializer for `{status, note}`.
+3. `backend/catalog/urls.py`: this looks like where the booking routes are registered, since `bookings/` has no `urls.py` in the summary. If the `/api/bookings/` routes are actually wired in `backend/config/urls.py`, please add that file instead, or in addition. It isn't in the summary, so I can't tell.
+
+**New files, no need to add them (I'll create them with SEARCH/REPLACE blocks):**
+- `backend/bookings/status.py`: the `TRANSITIONS` dict, the role and ownership rules, and the function that changes status. The function uses `transaction.atomic()` and `select_for_update` and writes a `BookingEvent`. All checks live here, not in views.
+- `backend/bookings/tests_status.py`: tests for the five scenarios in the task:
+  - created→confirmed by the mechanic, with an event in the log
+  - completed→cancelled returns 409
+  - a client completing a booking returns 403
+  - another mechanic gets 404
+  - if the event write fails, the status is unchanged
+
+I won't change `models.py`, so no `makemigrations` is needed.
+
+Note that `docs/SPEC.md` describes `PATCH .../status/`, while the task says `POST`. I'll follow the task and use `POST`.
+
+Once you've added the files, I'll write the edits.
+
+> Tokens: 10k sent, 414 received. Cost: $0.03 message, $0.03 session.  
+> backend/bookings/serializers.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/views.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/catalog/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I'm following the task and using `POST` for the status endpoint, although `docs/SPEC.md` says `PATCH`.
+
+- **`backend/bookings/status.py` (new):** holds `TRANSITIONS`, the role rules and `change_status()`. It runs inside `transaction.atomic()` with `select_for_update` and writes the `BookingEvent` in the same transaction.
+- **Check order:** 404 if the booking is not visible to the user, then 403 if the role can't make that change, then 409 if the transition is invalid, then 403 if a client cancels after `start_at`. A `completed` → `cancelled` request therefore gets 409 even for a client.
+- **`backend/bookings/serializers.py`:** adds `BookingStatusSerializer` for `{status, note}`.
+- **`backend/bookings/views.py`:** adds `BookingStatusView` and `BookingCancelView`. They only call `change_status` and map its exceptions to 404/403/409.
+- **`backend/config/urls.py`:** I couldn't see `bookings/urls.py`, so I registered the two new routes here, before the `bookings.urls` include. If you'd rather keep them in `bookings/urls.py`, add that file to the chat and I'll move them.
+- **`backend/bookings/tests_status.py` (new):** covers the five required scenarios plus the client cancel cases.
+
+I didn't change `models.py`, so no `makemigrations` is needed.
+
+backend/bookings/status.py
+```python
+"""Booking status transitions and the rules for who may perform them.
+
+All permission and transition checks live here, not in views.
+"""
+from django.db import transaction
+from django.utils import timezone
+
+from accounts.models import User
+
+from .models import Booking, BookingEvent
+
+Status = Booking.Status
+
+TRANSITIONS = {
+    Status.CREATED: {Status.CONFIRMED, Status.CANCELLED},
+    Status.CONFIRMED: {Status.COMPLETED, Status.CANCELLED},
+    Status.COMPLETED: set(),
+    Status.CANCELLED: set(),
+}
+
+# Roles allowed to move a booking INTO the given status.
+# Ownership (own booking / assigned mechanic) is enforced by the queryset.
+ALLOWED_ROLES = {
+    Status.CONFIRMED: {User.Role.MECHANIC, User.Role.ADMIN},
+    Status.COMPLETED: {User.Role.MECHANIC, User.Role.ADMIN},
+    Status.CANCELLED: {User.Role.CLIENT, User.Role.MECHANIC, User.Role.ADMIN},
+}
+
+
+class BookingStatusError(Exception):
+    default_message = ""
+
+    def __init__(self, message=None):
+        super().__init__(message or self.default_message)
+
+
+class BookingNotFound(BookingStatusError):
+    default_message = "Бронь не найдена"
+
+
+class TransitionForbidden(BookingStatusError):
+    default_message = "Ваша роль не может выполнить это действие"
+
+
+class InvalidTransition(BookingStatusError):
+    default_message = "Недопустимый переход статуса"
+
+
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    queryset = Booking.objects.select_for_update(of=("self",))
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+
+
+def change_status(*, booking_id, actor, to_status, note=None):
+    """Move a booking to `to_status` and write a BookingEvent atomically."""
+    with transaction.atomic():
+        try:
+            booking = _visible_bookings(actor).get(pk=booking_id)
+        except Booking.DoesNotExist:
+            raise BookingNotFound()
+
+        allowed_roles = ALLOWED_ROLES.get(to_status)
+        if allowed_roles is not None and actor.role not in allowed_roles:
+            raise TransitionForbidden()
+
+        if to_status not in TRANSITIONS.get(booking.status, set()):
+            raise InvalidTransition(
+                f"Нельзя перейти из «{booking.status}» в «{to_status}»"
+            )
+
+        if (
+            to_status == Status.CANCELLED
+            and actor.role == User.Role.CLIENT
+            and booking.start_at <= timezone.now()
+        ):
+            raise TransitionForbidden(
+                "Клиент может отменить бронь только до её начала"
+            )
+
+        from_status = booking.status
+        booking.status = to_status
+        booking.save(update_fields=["status", "updated_at"])
+        BookingEvent.objects.create(
+            booking=booking,
+            actor=actor,
+            from_status=from_status,
+            to_status=to_status,
+            note=note or None,
+        )
+        return booking
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+class BookingSerializer(serializers.ModelSerializer):
+=======
+class BookingStatusSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/{id}/status/ and .../cancel/."""
+
+    status = serializers.ChoiceField(choices=Booking.Status.choices)
+    note = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+
+class BookingSerializer(serializers.ModelSerializer):
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .serializers import BookingCreateSerializer, BookingSerializer
+from .services import SlotTakenError, create_booking
+=======
+from rest_framework import status
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .models import Booking
+from .serializers import (
+    BookingCreateSerializer,
+    BookingSerializer,
+    BookingStatusSerializer,
+)
+from .services import SlotTakenError, create_booking
+from .status import (
+    BookingNotFound,
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+)
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+class BookingCreateView(APIView):
+=======
+class InvalidStatusTransition(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Недопустимый переход статуса"
+    default_code = "invalid_transition"
+
+
+def apply_status_change(request, pk, to_status, note):
+    """Run change_status and translate its errors into HTTP errors."""
+    try:
+        booking = change_status(
+            booking_id=pk, actor=request.user, to_status=to_status, note=note
+        )
+    except BookingNotFound as exc:
+        raise NotFound(str(exc))
+    except TransitionForbidden as exc:
+        raise PermissionDenied(str(exc))
+    except InvalidTransition as exc:
+        raise InvalidStatusTransition(str(exc))
+    return Response(BookingSerializer(booking).data, status=status.HTTP_200_OK)
+
+
+class BookingStatusView(APIView):
+    """POST /api/bookings/{id}/status/ — change status (rules in status.py)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        serializer = BookingStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return apply_status_change(
+            request,
+            pk,
+            serializer.validated_data["status"],
+            serializer.validated_data.get("note"),
+        )
+
+
+class BookingCancelView(APIView):
+    """POST /api/bookings/{id}/cancel/ — client cancels own booking."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request, pk):
+        serializer = BookingStatusSerializer(
+            data={"status": Booking.Status.CANCELLED, "note": request.data.get("note")}
+        )
+        serializer.is_valid(raise_exception=True)
+        return apply_status_change(
+            request,
+            pk,
+            Booking.Status.CANCELLED,
+            serializer.validated_data.get("note"),
+        )
+
+
+class BookingCreateView(APIView):
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from django.urls import include, path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+=======
+from django.urls import include, path
+
+from bookings.views import BookingCancelView, BookingStatusView
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+    path(
+        "api/bookings/<int:pk>/status/",
+        BookingStatusView.as_view(),
+        name="booking-status",
+    ),
+    path(
+        "api/bookings/<int:pk>/cancel/",
+        BookingCancelView.as_view(),
+        name="booking-cancel",
+    ),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_status.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from catalog.models import Mechanic, Service
+
+from .models import Booking, BookingEvent
+from .status import change_status
+
+
+class BookingStatusTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.other_client = User.objects.create_user(
+            username="client2", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.other_mechanic_user = User.objects.create_user(
+            username="mech2", password="pw", role=User.Role.MECHANIC
+        )
+        cls.admin_user = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.mechanic = Mechanic.objects.create(
+            user=cls.mechanic_user, name="Mech One", specialization="Engine"
+        )
+        cls.other_mechanic = Mechanic.objects.create(
+            user=cls.other_mechanic_user, name="Mech Two", specialization="Brakes"
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+    def _booking(self, status=Booking.Status.CREATED, start_in=timedelta(days=1)):
+        start = timezone.now() + start_in
+        return Booking.objects.create(
+            client=self.client_user,
+            mechanic=self.mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=start + timedelta(minutes=60),
+            status=status,
+            price=self.service.price,
+        )
+
+    def _post_status(self, user, booking_id, status, note=None):
+        self.client.force_authenticate(user)
+        body = {"status": status}
+        if note is not None:
+            body["note"] = note
+        return self.client.post(f"/api/bookings/{booking_id}/status/", body, format="json")
+
+    def test_mechanic_confirms_and_event_is_logged(self):
+        booking = self._booking()
+        response = self._post_status(
+            self.mechanic_user, booking.id, "confirmed", note="ok"
+        )
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CONFIRMED)
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertEqual(event.actor, self.mechanic_user)
+        self.assertEqual(event.from_status, "created")
+        self.assertEqual(event.to_status, "confirmed")
+        self.assertEqual(event.note, "ok")
+
+    def test_admin_can_confirm_any_booking(self):
+        booking = self._booking()
+        response = self._post_status(self.admin_user, booking.id, "confirmed")
+        self.assertEqual(response.status_code, 200)
+
+    def test_completed_to_cancelled_returns_409(self):
+        booking = self._booking(status=Booking.Status.COMPLETED)
+        response = self._post_status(self.mechanic_user, booking.id, "cancelled")
+        self.assertEqual(response.status_code, 409)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.COMPLETED)
+        self.assertFalse(BookingEvent.objects.filter(booking=booking).exists())
+
+    def test_created_to_completed_returns_409(self):
+        booking = self._booking()
+        response = self._post_status(self.mechanic_user, booking.id, "completed")
+        self.assertEqual(response.status_code, 409)
+
+    def test_client_cannot_complete_returns_403(self):
+        booking = self._booking(status=Booking.Status.CONFIRMED)
+        response = self._post_status(self.client_user, booking.id, "completed")
+        self.assertEqual(response.status_code, 403)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CONFIRMED)
+
+    def test_other_mechanic_gets_404(self):
+        booking = self._booking()
+        response = self._post_status(
+            self.other_mechanic_user, booking.id, "confirmed"
+        )
+        self.assertEqual(response.status_code, 404)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    def test_other_client_gets_404(self):
+        booking = self._booking()
+        response = self._post_status(self.other_client, booking.id, "cancelled")
+        self.assertEqual(response.status_code, 404)
+
+    def test_event_write_failure_keeps_status(self):
+        booking = self._booking()
+        with patch.object(BookingEvent, "save", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                change_status(
+                    booking_id=booking.id,
+                    actor=self.mechanic_user,
+                    to_status=Booking.Status.CONFIRMED,
+                )
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+        self.assertFalse(BookingEvent.objects.filter(booking=booking).exists())
+
+    def test_client_cancel_endpoint_before_start(self):
+        booking = self._booking()
+        self.client.force_authenticate(self.client_user)
+        response = self.client.post(
+            f"/api/bookings/{booking.id}/cancel/", {"note": "changed plans"}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CANCELLED)
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertEqual(event.actor, self.client_user)
+        self.assertEqual(event.note, "changed plans")
+
+    def test_client_cannot_cancel_after_start_returns_403(self):
+        booking = self._booking(start_in=timedelta(hours=-1))
+        self.client.force_authenticate(self.client_user)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 403)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    def test_cancel_endpoint_is_client_only(self):
+        booking = self._booking()
+        self.client.force_authenticate(self.mechanic_user)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_status_requires_auth(self):
+        booking = self._booking()
+        response = self.client.post(
+            f"/api/bookings/{booking.id}/status/", {"status": "confirmed"}, format="json"
+        )
+        self.assertEqual(response.status_code, 401)
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_status
+```
+
+> Tokens: 11k sent, 3.3k received. Cost: $0.06 message, $0.08 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` needs no changes. It's the standard Django entry point, and the edits from my previous reply don't touch it. Those edits (`status.py`, `serializers.py`, `views.py`, `config/urls.py` and `tests_status.py`) are the complete implementation of `tasks/10-statuses.md`.
+
+No other files are needed. Only if you'd rather keep the two new routes in `bookings/urls.py` instead of `config/urls.py`, add that file to the chat and I'll move them.
+
+You run `migrate` and `check` yourself, as your conventions say. No models changed, so `makemigrations` isn't needed. To run the new tests against MySQL:
+
+```bash
+cd backend && python manage.py test bookings.tests_status
+```
+
+> Tokens: 15k sent, 167 received. Cost: $0.03 message, $0.11 session.  
+> cd backend && python manage.py test bookings.tests_status  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+The edits didn't apply because the blocks for the new files, `status.py` and `tests_status.py`, were missing the SEARCH/REPLACE markers. Here is the full set again in the correct format.
+
+1. `backend/bookings/status.py` (new): `TRANSITIONS`, the role rules and `change_status()` inside `transaction.atomic()` with `select_for_update`, writing the `BookingEvent` in the same transaction.
+2. `backend/bookings/serializers.py`: adds `BookingStatusSerializer`.
+3. `backend/bookings/views.py`: adds `BookingStatusView` and `BookingCancelView`, which only translate `status.py` errors into 404/403/409.
+4. `backend/config/urls.py`: registers `/status/` and `/cancel/` before the `bookings.urls` include.
+5. `backend/bookings/tests_status.py` (new): covers the five required scenarios plus the client cancel cases.
+
+I didn't change `models.py`, so no `makemigrations` is needed.
+
+backend/bookings/status.py
+```python
+<<<<<<< SEARCH
+=======
+"""Booking status transitions and the rules for who may perform them.
+
+All permission and transition checks live here, not in views.
+"""
+from django.db import transaction
+from django.utils import timezone
+
+from accounts.models import User
+
+from .models import Booking, BookingEvent
+
+Status = Booking.Status
+
+TRANSITIONS = {
+    Status.CREATED: {Status.CONFIRMED, Status.CANCELLED},
+    Status.CONFIRMED: {Status.COMPLETED, Status.CANCELLED},
+    Status.COMPLETED: set(),
+    Status.CANCELLED: set(),
+}
+
+# Roles allowed to move a booking INTO the given status.
+# Ownership (own booking / assigned mechanic) is enforced by the queryset.
+ALLOWED_ROLES = {
+    Status.CONFIRMED: {User.Role.MECHANIC, User.Role.ADMIN},
+    Status.COMPLETED: {User.Role.MECHANIC, User.Role.ADMIN},
+    Status.CANCELLED: {User.Role.CLIENT, User.Role.MECHANIC, User.Role.ADMIN},
+}
+
+
+class BookingStatusError(Exception):
+    default_message = ""
+
+    def __init__(self, message=None):
+        super().__init__(message or self.default_message)
+
+
+class BookingNotFound(BookingStatusError):
+    default_message = "Бронь не найдена"
+
+
+class TransitionForbidden(BookingStatusError):
+    default_message = "Ваша роль не может выполнить это действие"
+
+
+class InvalidTransition(BookingStatusError):
+    default_message = "Недопустимый переход статуса"
+
+
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    queryset = Booking.objects.select_for_update(of=("self",))
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+
+
+def change_status(*, booking_id, actor, to_status, note=None):
+    """Move a booking to `to_status` and write a BookingEvent atomically."""
+    with transaction.atomic():
+        try:
+            booking = _visible_bookings(actor).get(pk=booking_id)
+        except Booking.DoesNotExist:
+            raise BookingNotFound()
+
+        allowed_roles = ALLOWED_ROLES.get(to_status)
+        if allowed_roles is not None and actor.role not in allowed_roles:
+            raise TransitionForbidden()
+
+        if to_status not in TRANSITIONS.get(booking.status, set()):
+            raise InvalidTransition(
+                f"Нельзя перейти из «{booking.status}» в «{to_status}»"
+            )
+
+        if (
+            to_status == Status.CANCELLED
+            and actor.role == User.Role.CLIENT
+            and booking.start_at <= timezone.now()
+        ):
+            raise TransitionForbidden(
+                "Клиент может отменить бронь только до её начала"
+            )
+
+        from_status = booking.status
+        booking.status = to_status
+        booking.save(update_fields=["status", "updated_at"])
+        BookingEvent.objects.create(
+            booking=booking,
+            actor=actor,
+            from_status=from_status,
+            to_status=to_status,
+            note=note or None,
+        )
+        return booking
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+class BookingSerializer(serializers.ModelSerializer):
+=======
+class BookingStatusSerializer(serializers.Serializer):
+    """Input for POST /api/bookings/{id}/status/ and .../cancel/."""
+
+    status = serializers.ChoiceField(choices=Booking.Status.choices)
+    note = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+
+
+class BookingSerializer(serializers.ModelSerializer):
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .serializers import BookingCreateSerializer, BookingSerializer
+from .services import SlotTakenError, create_booking
+=======
+from rest_framework import status
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+
+from .models import Booking
+from .serializers import (
+    BookingCreateSerializer,
+    BookingSerializer,
+    BookingStatusSerializer,
+)
+from .services import SlotTakenError, create_booking
+from .status import (
+    BookingNotFound,
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+)
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+class BookingCreateView(APIView):
+=======
+class InvalidStatusTransition(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Недопустимый переход статуса"
+    default_code = "invalid_transition"
+
+
+def apply_status_change(request, pk, to_status, note):
+    """Run change_status and translate its errors into HTTP errors."""
+    try:
+        booking = change_status(
+            booking_id=pk, actor=request.user, to_status=to_status, note=note
+        )
+    except BookingNotFound as exc:
+        raise NotFound(str(exc))
+    except TransitionForbidden as exc:
+        raise PermissionDenied(str(exc))
+    except InvalidTransition as exc:
+        raise InvalidStatusTransition(str(exc))
+    return Response(BookingSerializer(booking).data, status=status.HTTP_200_OK)
+
+
+class BookingStatusView(APIView):
+    """POST /api/bookings/{id}/status/ — change status (rules in status.py)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        serializer = BookingStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return apply_status_change(
+            request,
+            pk,
+            serializer.validated_data["status"],
+            serializer.validated_data.get("note"),
+        )
+
+
+class BookingCancelView(APIView):
+    """POST /api/bookings/{id}/cancel/ — client cancels own booking."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request, pk):
+        serializer = BookingStatusSerializer(
+            data={"status": Booking.Status.CANCELLED, "note": request.data.get("note")}
+        )
+        serializer.is_valid(raise_exception=True)
+        return apply_status_change(
+            request,
+            pk,
+            Booking.Status.CANCELLED,
+            serializer.validated_data.get("note"),
+        )
+
+
+class BookingCreateView(APIView):
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from django.urls import include, path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+=======
+from django.urls import include, path
+
+from bookings.views import BookingCancelView, BookingStatusView
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/auth/", include("accounts.urls")),
+    path(
+        "api/bookings/<int:pk>/status/",
+        BookingStatusView.as_view(),
+        name="booking-status",
+    ),
+    path(
+        "api/bookings/<int:pk>/cancel/",
+        BookingCancelView.as_view(),
+        name="booking-cancel",
+    ),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_status.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from catalog.models import Mechanic, Service
+
+from .models import Booking, BookingEvent
+from .status import change_status
+
+
+class BookingStatusTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.other_client = User.objects.create_user(
+            username="client2", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.other_mechanic_user = User.objects.create_user(
+            username="mech2", password="pw", role=User.Role.MECHANIC
+        )
+        cls.admin_user = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.mechanic = Mechanic.objects.create(
+            user=cls.mechanic_user, name="Mech One", specialization="Engine"
+        )
+        cls.other_mechanic = Mechanic.objects.create(
+            user=cls.other_mechanic_user, name="Mech Two", specialization="Brakes"
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+    def _booking(self, status=Booking.Status.CREATED, start_in=timedelta(days=1)):
+        start = timezone.now() + start_in
+        return Booking.objects.create(
+            client=self.client_user,
+            mechanic=self.mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=start + timedelta(minutes=60),
+            status=status,
+            price=self.service.price,
+        )
+
+    def _post_status(self, user, booking_id, status, note=None):
+        self.client.force_authenticate(user)
+        body = {"status": status}
+        if note is not None:
+            body["note"] = note
+        return self.client.post(
+            f"/api/bookings/{booking_id}/status/", body, format="json"
+        )
+
+    def test_mechanic_confirms_and_event_is_logged(self):
+        booking = self._booking()
+        response = self._post_status(
+            self.mechanic_user, booking.id, "confirmed", note="ok"
+        )
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CONFIRMED)
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertEqual(event.actor, self.mechanic_user)
+        self.assertEqual(event.from_status, "created")
+        self.assertEqual(event.to_status, "confirmed")
+        self.assertEqual(event.note, "ok")
+
+    def test_admin_can_confirm_any_booking(self):
+        booking = self._booking()
+        response = self._post_status(self.admin_user, booking.id, "confirmed")
+        self.assertEqual(response.status_code, 200)
+
+    def test_completed_to_cancelled_returns_409(self):
+        booking = self._booking(status=Booking.Status.COMPLETED)
+        response = self._post_status(self.mechanic_user, booking.id, "cancelled")
+        self.assertEqual(response.status_code, 409)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.COMPLETED)
+        self.assertFalse(BookingEvent.objects.filter(booking=booking).exists())
+
+    def test_created_to_completed_returns_409(self):
+        booking = self._booking()
+        response = self._post_status(self.mechanic_user, booking.id, "completed")
+        self.assertEqual(response.status_code, 409)
+
+    def test_client_cannot_complete_returns_403(self):
+        booking = self._booking(status=Booking.Status.CONFIRMED)
+        response = self._post_status(self.client_user, booking.id, "completed")
+        self.assertEqual(response.status_code, 403)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CONFIRMED)
+
+    def test_other_mechanic_gets_404(self):
+        booking = self._booking()
+        response = self._post_status(
+            self.other_mechanic_user, booking.id, "confirmed"
+        )
+        self.assertEqual(response.status_code, 404)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    def test_other_client_gets_404(self):
+        booking = self._booking()
+        response = self._post_status(self.other_client, booking.id, "cancelled")
+        self.assertEqual(response.status_code, 404)
+
+    def test_event_write_failure_keeps_status(self):
+        booking = self._booking()
+        with patch.object(BookingEvent, "save", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                change_status(
+                    booking_id=booking.id,
+                    actor=self.mechanic_user,
+                    to_status=Booking.Status.CONFIRMED,
+                )
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+        self.assertFalse(BookingEvent.objects.filter(booking=booking).exists())
+
+    def test_client_cancel_endpoint_before_start(self):
+        booking = self._booking()
+        self.client.force_authenticate(self.client_user)
+        response = self.client.post(
+            f"/api/bookings/{booking.id}/cancel/",
+            {"note": "changed plans"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CANCELLED)
+        event = BookingEvent.objects.get(booking=booking)
+        self.assertEqual(event.actor, self.client_user)
+        self.assertEqual(event.note, "changed plans")
+
+    def test_client_cannot_cancel_after_start_returns_403(self):
+        booking = self._booking(start_in=timedelta(hours=-1))
+        self.client.force_authenticate(self.client_user)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 403)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    def test_cancel_endpoint_is_client_only(self):
+        booking = self._booking()
+        self.client.force_authenticate(self.mechanic_user)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_status_requires_auth(self):
+        booking = self._booking()
+        response = self.client.post(
+            f"/api/bookings/{booking.id}/status/",
+            {"status": "confirmed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 401)
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_status
+```
+
+> Tokens: 15k sent, 3.2k received. Cost: $0.06 message, $0.17 session.  
+> backend/bookings/status.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/tests_status.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/bookings/views.py  
+> Applied edit to backend/bookings/status.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/bookings/tests_status.py  
+> Applied edit to backend/bookings/serializers.py  
+> Commit 40292b2 feat: add booking status and cancel endpoints with transition rules  
+> cd backend && python manage.py test bookings.tests_status  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
