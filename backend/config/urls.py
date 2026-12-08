@@ -2,7 +2,11 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from bookings.views import BookingCancelView, BookingStatusView
+from bookings.views import (
+    BookingCancelView,
+    BookingStatusView,
+    StaffBookingListView,
+)
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -16,6 +20,11 @@ urlpatterns = [
         "api/bookings/<int:pk>/cancel/",
         BookingCancelView.as_view(),
         name="booking-cancel",
+    ),
+    path(
+        "api/staff/bookings/",
+        StaffBookingListView.as_view(),
+        name="staff-bookings",
     ),
     path("api/bookings/", include("bookings.urls")),
     path("api/", include("catalog.urls")),

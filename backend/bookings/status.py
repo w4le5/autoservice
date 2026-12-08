@@ -46,9 +46,12 @@ class InvalidTransition(BookingStatusError):
     default_message = "Недопустимый переход статуса"
 
 
-def _visible_bookings(actor):
-    """Locked queryset of bookings the actor is allowed to see."""
-    queryset = Booking.objects.select_for_update(of=("self",))
+def visible_bookings(actor):
+    """Bookings the actor is allowed to see (no row locks).
+
+    Objects outside this queryset must be reported as 404.
+    """
+    queryset = Booking.objects.all()
     if actor.role == User.Role.ADMIN:
         return queryset
     if actor.role == User.Role.CLIENT:
@@ -56,6 +59,11 @@ def _visible_bookings(actor):
     if actor.role == User.Role.MECHANIC:
         return queryset.filter(mechanic__user=actor)
     return queryset.none()
+
+
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    return visible_bookings(actor).select_for_update(of=("self",))
 
 
 def change_status(*, booking_id, actor, to_status, note=None):

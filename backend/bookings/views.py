@@ -1,10 +1,22 @@
+from datetime import datetime, time, timedelta
+
+from django.db.models import Q
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import status
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsClient
+from accounts.permissions import IsClient, IsMechanic
 
 from .models import Booking
 from .serializers import (
@@ -18,6 +30,7 @@ from .status import (
     InvalidTransition,
     TransitionForbidden,
     change_status,
+    visible_bookings,
 )
 
 
@@ -97,3 +110,76 @@ class BookingCreateView(APIView):
         return Response(
             BookingSerializer(booking).data, status=status.HTTP_201_CREATED
         )
+
+
+class MyBookingsPagination(PageNumberPagination):
+    page_size = 10
+
+
+class MyBookingListView(ListAPIView):
+    """GET /api/bookings/my/?scope=current|history — the client's bookings.
+
+    current: created/confirmed and starting in the future.
+    history: everything else.
+    """
+
+    permission_classes = [IsClient]
+    serializer_class = BookingSerializer
+    pagination_class = MyBookingsPagination
+
+    def get_queryset(self):
+        scope = self.request.query_params.get("scope", "current")
+        if scope not in ("current", "history"):
+            raise ValidationError(
+                {"scope": "Допустимые значения: current, history"}
+            )
+
+        queryset = visible_bookings(self.request.user)
+        is_current = Q(
+            status__in=[Booking.Status.CREATED, Booking.Status.CONFIRMED],
+            start_at__gt=timezone.now(),
+        )
+        if scope == "current":
+            return queryset.filter(is_current).order_by("start_at", "id")
+        return queryset.exclude(is_current).order_by("-start_at", "-id")
+
+
+class BookingDetailView(RetrieveAPIView):
+    """GET /api/bookings/{id}/ — 404 if the booking is not visible to the user."""
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = BookingSerializer
+
+    def get_queryset(self):
+        return visible_bookings(self.request.user)
+
+
+class StaffBookingListView(ListAPIView):
+    """GET /api/staff/bookings/?date=YYYY-MM-DD — the mechanic's bookings for a day."""
+
+    permission_classes = [IsMechanic]
+    serializer_class = BookingSerializer
+    pagination_class = None
+
+    def _parse_day(self):
+        raw = self.request.query_params.get("date")
+        try:
+            day = parse_date(raw) if raw else None
+        except ValueError:
+            day = None
+        if day is None:
+            raise ValidationError(
+                {"date": "Укажите корректную дату в формате YYYY-MM-DD"}
+            )
+        return day
+
+    def get_queryset(self):
+        day = self._parse_day()
+        tz = timezone.get_current_timezone()
+        day_start = timezone.make_aware(datetime.combine(day, time.min), tz)
+        day_end = timezone.make_aware(
+            datetime.combine(day + timedelta(days=1), time.min), tz
+        )
+        return visible_bookings(self.request.user).filter(
+            start_at__gte=day_start, start_at__lt=day_end
+        ).order_by("start_at", "id")
