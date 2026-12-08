@@ -2,6 +2,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from bookings.reports import MechanicLoadReportCsvView, MechanicLoadReportView
 from bookings.views import (
     BookingCancelView,
     BookingStatusView,
@@ -11,6 +12,16 @@ from bookings.views import (
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
+    path(
+        "api/admin/reports/load/",
+        MechanicLoadReportView.as_view(),
+        name="report-load",
+    ),
+    path(
+        "api/admin/reports/load.csv",
+        MechanicLoadReportCsvView.as_view(),
+        name="report-load-csv",
+    ),
     path("api/admin/", include("config.admin_urls")),
     path(
         "api/bookings/<int:pk>/status/",
