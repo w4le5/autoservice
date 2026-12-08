@@ -10608,3 +10608,996 @@ cd backend && python manage.py test bookings.tests_status
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-08 09:50:35
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/11-lists-permissions.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 86 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added tasks/11-lists-permissions.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из task11-lists-permissions.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, потом пиши правки.  
+
+To implement task 11 (`/bookings/my/`, `/bookings/{id}/`, `/staff/bookings/`), I need to edit these existing files:
+
+1. `backend/bookings/views.py`: add the client's booking list (`scope=current|history`, paginated), the booking detail view, and the mechanic's daily list.
+2. `backend/bookings/urls.py`: register the three new routes. The summaries don't show this file, so I'm assuming it exists. If the routes are wired in `backend/config/urls.py` instead, please add that file.
+3. `backend/bookings/status.py`: reuse and expose the existing `_visible_bookings(actor)` helper, so the "404 if not yours" rule lives in one place.
+
+Please add these files to the chat. The tests go into a new file, `backend/bookings/tests_lists.py`, which I can create without you adding anything.
+
+I'll write the edits once the files are added. I won't run `migrate` or `check`, and I won't touch the models, so no `makemigrations` is needed.
+
+> Tokens: 11k sent, 231 received. Cost: $0.02 message, $0.02 session.  
+> backend/bookings/status.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/views.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+I'm adding a lock-free `visible_bookings(actor)` to `status.py` and having the existing locked helper build on it. That keeps the "404 if it isn't yours" rule in one place. Then I'm adding three views, wiring up the routes, and writing tests in a new file.
+
+- `GET /api/bookings/my/` is client-only, with `scope=current|history` (default `current`, anything else gives 400) and its own page-size-10 paginator, so it doesn't depend on global settings.
+- `GET /api/bookings/{id}/` uses `visible_bookings`, so the client sees only their own booking, the mechanic only their assigned ones, and admin everything. Anything else is a 404.
+- `GET /api/staff/bookings/?date=` is mechanic-only, requires a valid `date`, and returns the mechanic's bookings for that day (not paginated).
+
+backend/bookings/status.py
+```python
+<<<<<<< SEARCH
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    queryset = Booking.objects.select_for_update(of=("self",))
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+=======
+def visible_bookings(actor):
+    """Bookings the actor is allowed to see (no row locks).
+
+    Objects outside this queryset must be reported as 404.
+    """
+    queryset = Booking.objects.all()
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+
+
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    return visible_bookings(actor).select_for_update(of=("self",))
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+from rest_framework import status
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+=======
+from datetime import datetime, time, timedelta
+
+from django.db.models import Q
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from rest_framework import status
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient, IsMechanic
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+)
+=======
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+    visible_bookings,
+)
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+=======
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+
+
+class MyBookingsPagination(PageNumberPagination):
+    page_size = 10
+
+
+class MyBookingListView(ListAPIView):
+    """GET /api/bookings/my/?scope=current|history — the client's bookings.
+
+    current: created/confirmed and starting in the future.
+    history: everything else.
+    """
+
+    permission_classes = [IsClient]
+    serializer_class = BookingSerializer
+    pagination_class = MyBookingsPagination
+
+    def get_queryset(self):
+        scope = self.request.query_params.get("scope", "current")
+        if scope not in ("current", "history"):
+            raise ValidationError(
+                {"scope": "Допустимые значения: current, history"}
+            )
+
+        queryset = visible_bookings(self.request.user)
+        is_current = Q(
+            status__in=[Booking.Status.CREATED, Booking.Status.CONFIRMED],
+            start_at__gt=timezone.now(),
+        )
+        if scope == "current":
+            return queryset.filter(is_current).order_by("start_at", "id")
+        return queryset.exclude(is_current).order_by("-start_at", "-id")
+
+
+class BookingDetailView(RetrieveAPIView):
+    """GET /api/bookings/{id}/ — 404 if the booking is not visible to the user."""
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = BookingSerializer
+
+    def get_queryset(self):
+        return visible_bookings(self.request.user)
+
+
+class StaffBookingListView(ListAPIView):
+    """GET /api/staff/bookings/?date=YYYY-MM-DD — the mechanic's bookings for a day."""
+
+    permission_classes = [IsMechanic]
+    serializer_class = BookingSerializer
+    pagination_class = None
+
+    def _parse_day(self):
+        raw = self.request.query_params.get("date")
+        try:
+            day = parse_date(raw) if raw else None
+        except ValueError:
+            day = None
+        if day is None:
+            raise ValidationError(
+                {"date": "Укажите корректную дату в формате YYYY-MM-DD"}
+            )
+        return day
+
+    def get_queryset(self):
+        day = self._parse_day()
+        tz = timezone.get_current_timezone()
+        day_start = timezone.make_aware(datetime.combine(day, time.min), tz)
+        day_end = timezone.make_aware(
+            datetime.combine(day + timedelta(days=1), time.min), tz
+        )
+        return visible_bookings(self.request.user).filter(
+            start_at__gte=day_start, start_at__lt=day_end
+        ).order_by("start_at", "id")
+>>>>>>> REPLACE
+```
+
+backend/bookings/urls.py
+```python
+<<<<<<< SEARCH
+from .views import BookingCreateView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+]
+=======
+from .views import BookingCreateView, BookingDetailView, MyBookingListView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+    path("my/", MyBookingListView.as_view(), name="booking-my"),
+    path("<int:pk>/", BookingDetailView.as_view(), name="booking-detail"),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from bookings.views import BookingCancelView, BookingStatusView
+=======
+from bookings.views import (
+    BookingCancelView,
+    BookingStatusView,
+    StaffBookingListView,
+)
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/bookings/", include("bookings.urls")),
+=======
+    path(
+        "api/staff/bookings/",
+        StaffBookingListView.as_view(),
+        name="staff-bookings",
+    ),
+    path("api/bookings/", include("bookings.urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_lists.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from catalog.models import Mechanic, Service
+
+from .models import Booking
+
+
+class BookingListPermissionTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_a = User.objects.create_user(
+            username="client_a", password="pw", role=User.Role.CLIENT
+        )
+        cls.client_b = User.objects.create_user(
+            username="client_b", password="pw", role=User.Role.CLIENT
+        )
+        cls.mech_user_1 = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.mech_user_2 = User.objects.create_user(
+            username="mech2", password="pw", role=User.Role.MECHANIC
+        )
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.mechanic_1 = Mechanic.objects.create(
+            user=cls.mech_user_1, name="Mech One", specialization="Engine"
+        )
+        cls.mechanic_2 = Mechanic.objects.create(
+            user=cls.mech_user_2, name="Mech Two", specialization="Brakes"
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+    def _booking(
+        self, client, mechanic, start, status=Booking.Status.CREATED
+    ):
+        return Booking.objects.create(
+            client=client,
+            mechanic=mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            status=status,
+            price=self.service.price,
+        )
+
+    def _future(self, days=1):
+        return timezone.now() + timedelta(days=days)
+
+    # --- GET /api/bookings/{id}/ -------------------------------------
+
+    def test_client_cannot_view_other_clients_booking_returns_404(self):
+        booking = self._booking(self.client_b, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_client_views_own_booking(self):
+        booking = self._booking(self.client_a, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["id"], booking.id)
+
+    def test_mechanic_views_only_own_booking(self):
+        own = self._booking(self.client_a, self.mechanic_1, self._future())
+        foreign = self._booking(self.client_a, self.mechanic_2, self._future(2))
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get(f"/api/bookings/{own.id}/").status_code, 200)
+        self.assertEqual(
+            self.client.get(f"/api/bookings/{foreign.id}/").status_code, 404
+        )
+
+    def test_admin_views_any_booking(self):
+        booking = self._booking(self.client_b, self.mechanic_2, self._future())
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_detail_requires_auth(self):
+        booking = self._booking(self.client_a, self.mechanic_1, self._future())
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 401)
+
+    # --- cancel somebody else's booking ------------------------------
+
+    def test_client_cannot_cancel_other_clients_booking_returns_404(self):
+        booking = self._booking(self.client_b, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 404)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    # --- GET /api/bookings/my/ ---------------------------------------
+
+    def test_my_current_and_history_scopes(self):
+        upcoming = self._booking(self.client_a, self.mechanic_1, self._future(2))
+        upcoming_confirmed = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(3),
+            status=Booking.Status.CONFIRMED,
+        )
+        past = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(-2),
+            status=Booking.Status.COMPLETED,
+        )
+        past_created = self._booking(
+            self.client_a, self.mechanic_1, self._future(-3)
+        )
+        cancelled = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(4),
+            status=Booking.Status.CANCELLED,
+        )
+        other = self._booking(self.client_b, self.mechanic_1, self._future(5))
+
+        self.client.force_authenticate(self.client_a)
+
+        current = self.client.get("/api/bookings/my/?scope=current")
+        self.assertEqual(current.status_code, 200)
+        self.assertEqual(
+            [b["id"] for b in current.data["results"]],
+            [upcoming.id, upcoming_confirmed.id],
+        )
+
+        history = self.client.get("/api/bookings/my/?scope=history")
+        self.assertEqual(history.status_code, 200)
+        history_ids = {b["id"] for b in history.data["results"]}
+        self.assertEqual(history_ids, {past.id, past_created.id, cancelled.id})
+        self.assertNotIn(other.id, history_ids)
+
+    def test_my_default_scope_is_current(self):
+        upcoming = self._booking(self.client_a, self.mechanic_1, self._future())
+        self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(-1),
+            status=Booking.Status.COMPLETED,
+        )
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([b["id"] for b in response.data["results"]], [upcoming.id])
+
+    def test_my_invalid_scope_returns_400(self):
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/?scope=nope")
+        self.assertEqual(response.status_code, 400)
+
+    def test_my_is_paginated(self):
+        for i in range(12):
+            self._booking(self.client_a, self.mechanic_1, self._future(i + 1))
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/?scope=current")
+        self.assertEqual(response.data["count"], 12)
+        self.assertEqual(len(response.data["results"]), 10)
+        page2 = self.client.get("/api/bookings/my/?scope=current&page=2")
+        self.assertEqual(len(page2.data["results"]), 2)
+
+    def test_my_is_client_only(self):
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get("/api/bookings/my/").status_code, 403)
+
+    def test_my_requires_auth(self):
+        self.assertEqual(self.client.get("/api/bookings/my/").status_code, 401)
+
+    # --- GET /api/staff/bookings/ ------------------------------------
+
+    def _at(self, day, hour):
+        tz = timezone.get_current_timezone()
+        return timezone.make_aware(datetime.combine(day, time(hour, 0)), tz)
+
+    def test_client_on_staff_bookings_returns_403(self):
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/staff/bookings/?date=2030-01-01")
+        self.assertEqual(response.status_code, 403)
+
+    def test_staff_requires_auth(self):
+        response = self.client.get("/api/staff/bookings/?date=2030-01-01")
+        self.assertEqual(response.status_code, 401)
+
+    def test_mechanic_sees_only_own_bookings_for_the_day(self):
+        day = timezone.localdate() + timedelta(days=3)
+        own_morning = self._booking(
+            self.client_a, self.mechanic_1, self._at(day, 9)
+        )
+        own_afternoon = self._booking(
+            self.client_b, self.mechanic_1, self._at(day, 14)
+        )
+        self._booking(self.client_a, self.mechanic_2, self._at(day, 10))
+        self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._at(day + timedelta(days=1), 9),
+        )
+
+        self.client.force_authenticate(self.mech_user_1)
+        response = self.client.get(f"/api/staff/bookings/?date={day.isoformat()}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [b["id"] for b in response.data],
+            [own_morning.id, own_afternoon.id],
+        )
+
+    def test_staff_requires_valid_date(self):
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get("/api/staff/bookings/").status_code, 400)
+        self.assertEqual(
+            self.client.get("/api/staff/bookings/?date=garbage").status_code, 400
+        )
+        self.assertEqual(
+            self.client.get("/api/staff/bookings/?date=2030-02-31").status_code, 400
+        )
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_lists
+```
+
+> Tokens: 12k sent, 3.6k received. Cost: $0.06 message, $0.08 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` doesn't need any changes for task 11. It only bootstraps Django, and the new routes are wired through `backend/bookings/urls.py` and `backend/config/urls.py`, which you already added. No other files are needed.
+
+My previous reply already contains all the edits for this task. If you haven't applied them yet, please do, or tell me and I'll resend them:
+
+- `backend/bookings/status.py`
+- `backend/bookings/views.py`
+- `backend/bookings/urls.py`
+- `backend/config/urls.py`
+- `backend/bookings/tests_lists.py` (new)
+
+I didn't touch the models, so `makemigrations` isn't needed. I won't run `migrate` or `check`. To run the new tests against MySQL, as the conventions require:
+
+```bash
+cd backend && python manage.py test bookings.tests_lists
+```
+
+> Tokens: 16k sent, 190 received. Cost: $0.03 message, $0.12 session.  
+> cd backend && python manage.py test bookings.tests_lists  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+Here are all the edits again, in full. Each SEARCH section is checked against the file contents you provided. I haven't touched the models, so `makemigrations` isn't needed.
+
+backend/bookings/status.py
+```python
+<<<<<<< SEARCH
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    queryset = Booking.objects.select_for_update(of=("self",))
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+=======
+def visible_bookings(actor):
+    """Bookings the actor is allowed to see (no row locks).
+
+    Objects outside this queryset must be reported as 404.
+    """
+    queryset = Booking.objects.all()
+    if actor.role == User.Role.ADMIN:
+        return queryset
+    if actor.role == User.Role.CLIENT:
+        return queryset.filter(client=actor)
+    if actor.role == User.Role.MECHANIC:
+        return queryset.filter(mechanic__user=actor)
+    return queryset.none()
+
+
+def _visible_bookings(actor):
+    """Locked queryset of bookings the actor is allowed to see."""
+    return visible_bookings(actor).select_for_update(of=("self",))
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+from rest_framework import status
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient
+=======
+from datetime import datetime, time, timedelta
+
+from django.db.models import Q
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from rest_framework import status
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsClient, IsMechanic
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+)
+=======
+    InvalidTransition,
+    TransitionForbidden,
+    change_status,
+    visible_bookings,
+)
+>>>>>>> REPLACE
+```
+
+backend/bookings/views.py
+```python
+<<<<<<< SEARCH
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+=======
+        return Response(
+            BookingSerializer(booking).data, status=status.HTTP_201_CREATED
+        )
+
+
+class MyBookingsPagination(PageNumberPagination):
+    page_size = 10
+
+
+class MyBookingListView(ListAPIView):
+    """GET /api/bookings/my/?scope=current|history — the client's bookings.
+
+    current: created/confirmed and starting in the future.
+    history: everything else.
+    """
+
+    permission_classes = [IsClient]
+    serializer_class = BookingSerializer
+    pagination_class = MyBookingsPagination
+
+    def get_queryset(self):
+        scope = self.request.query_params.get("scope", "current")
+        if scope not in ("current", "history"):
+            raise ValidationError(
+                {"scope": "Допустимые значения: current, history"}
+            )
+
+        queryset = visible_bookings(self.request.user)
+        is_current = Q(
+            status__in=[Booking.Status.CREATED, Booking.Status.CONFIRMED],
+            start_at__gt=timezone.now(),
+        )
+        if scope == "current":
+            return queryset.filter(is_current).order_by("start_at", "id")
+        return queryset.exclude(is_current).order_by("-start_at", "-id")
+
+
+class BookingDetailView(RetrieveAPIView):
+    """GET /api/bookings/{id}/ — 404 if the booking is not visible to the user."""
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = BookingSerializer
+
+    def get_queryset(self):
+        return visible_bookings(self.request.user)
+
+
+class StaffBookingListView(ListAPIView):
+    """GET /api/staff/bookings/?date=YYYY-MM-DD — the mechanic's bookings for a day."""
+
+    permission_classes = [IsMechanic]
+    serializer_class = BookingSerializer
+    pagination_class = None
+
+    def _parse_day(self):
+        raw = self.request.query_params.get("date")
+        try:
+            day = parse_date(raw) if raw else None
+        except ValueError:
+            day = None
+        if day is None:
+            raise ValidationError(
+                {"date": "Укажите корректную дату в формате YYYY-MM-DD"}
+            )
+        return day
+
+    def get_queryset(self):
+        day = self._parse_day()
+        tz = timezone.get_current_timezone()
+        day_start = timezone.make_aware(datetime.combine(day, time.min), tz)
+        day_end = timezone.make_aware(
+            datetime.combine(day + timedelta(days=1), time.min), tz
+        )
+        return visible_bookings(self.request.user).filter(
+            start_at__gte=day_start, start_at__lt=day_end
+        ).order_by("start_at", "id")
+>>>>>>> REPLACE
+```
+
+backend/bookings/urls.py
+```python
+<<<<<<< SEARCH
+from .views import BookingCreateView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+]
+=======
+from .views import BookingCreateView, BookingDetailView, MyBookingListView
+
+urlpatterns = [
+    path("", BookingCreateView.as_view(), name="booking-create"),
+    path("my/", MyBookingListView.as_view(), name="booking-my"),
+    path("<int:pk>/", BookingDetailView.as_view(), name="booking-detail"),
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+from bookings.views import BookingCancelView, BookingStatusView
+=======
+from bookings.views import (
+    BookingCancelView,
+    BookingStatusView,
+    StaffBookingListView,
+)
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/bookings/", include("bookings.urls")),
+=======
+    path(
+        "api/staff/bookings/",
+        StaffBookingListView.as_view(),
+        name="staff-bookings",
+    ),
+    path("api/bookings/", include("bookings.urls")),
+>>>>>>> REPLACE
+```
+
+backend/bookings/tests_lists.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from catalog.models import Mechanic, Service
+
+from .models import Booking
+
+
+class BookingListPermissionTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.client_a = User.objects.create_user(
+            username="client_a", password="pw", role=User.Role.CLIENT
+        )
+        cls.client_b = User.objects.create_user(
+            username="client_b", password="pw", role=User.Role.CLIENT
+        )
+        cls.mech_user_1 = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.mech_user_2 = User.objects.create_user(
+            username="mech2", password="pw", role=User.Role.MECHANIC
+        )
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.mechanic_1 = Mechanic.objects.create(
+            user=cls.mech_user_1, name="Mech One", specialization="Engine"
+        )
+        cls.mechanic_2 = Mechanic.objects.create(
+            user=cls.mech_user_2, name="Mech Two", specialization="Brakes"
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+
+    def _booking(
+        self, client, mechanic, start, status=Booking.Status.CREATED
+    ):
+        return Booking.objects.create(
+            client=client,
+            mechanic=mechanic,
+            service=self.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            status=status,
+            price=self.service.price,
+        )
+
+    def _future(self, days=1):
+        return timezone.now() + timedelta(days=days)
+
+    # --- GET /api/bookings/{id}/ -------------------------------------
+
+    def test_client_cannot_view_other_clients_booking_returns_404(self):
+        booking = self._booking(self.client_b, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_client_views_own_booking(self):
+        booking = self._booking(self.client_a, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["id"], booking.id)
+
+    def test_mechanic_views_only_own_booking(self):
+        own = self._booking(self.client_a, self.mechanic_1, self._future())
+        foreign = self._booking(self.client_a, self.mechanic_2, self._future(2))
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get(f"/api/bookings/{own.id}/").status_code, 200)
+        self.assertEqual(
+            self.client.get(f"/api/bookings/{foreign.id}/").status_code, 404
+        )
+
+    def test_admin_views_any_booking(self):
+        booking = self._booking(self.client_b, self.mechanic_2, self._future())
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_detail_requires_auth(self):
+        booking = self._booking(self.client_a, self.mechanic_1, self._future())
+        response = self.client.get(f"/api/bookings/{booking.id}/")
+        self.assertEqual(response.status_code, 401)
+
+    # --- cancel somebody else's booking ------------------------------
+
+    def test_client_cannot_cancel_other_clients_booking_returns_404(self):
+        booking = self._booking(self.client_b, self.mechanic_1, self._future())
+        self.client.force_authenticate(self.client_a)
+        response = self.client.post(f"/api/bookings/{booking.id}/cancel/")
+        self.assertEqual(response.status_code, 404)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CREATED)
+
+    # --- GET /api/bookings/my/ ---------------------------------------
+
+    def test_my_current_and_history_scopes(self):
+        upcoming = self._booking(self.client_a, self.mechanic_1, self._future(2))
+        upcoming_confirmed = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(3),
+            status=Booking.Status.CONFIRMED,
+        )
+        past = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(-2),
+            status=Booking.Status.COMPLETED,
+        )
+        past_created = self._booking(
+            self.client_a, self.mechanic_1, self._future(-3)
+        )
+        cancelled = self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(4),
+            status=Booking.Status.CANCELLED,
+        )
+        other = self._booking(self.client_b, self.mechanic_1, self._future(5))
+
+        self.client.force_authenticate(self.client_a)
+
+        current = self.client.get("/api/bookings/my/?scope=current")
+        self.assertEqual(current.status_code, 200)
+        self.assertEqual(
+            [b["id"] for b in current.data["results"]],
+            [upcoming.id, upcoming_confirmed.id],
+        )
+
+        history = self.client.get("/api/bookings/my/?scope=history")
+        self.assertEqual(history.status_code, 200)
+        history_ids = {b["id"] for b in history.data["results"]}
+        self.assertEqual(history_ids, {past.id, past_created.id, cancelled.id})
+        self.assertNotIn(other.id, history_ids)
+
+    def test_my_default_scope_is_current(self):
+        upcoming = self._booking(self.client_a, self.mechanic_1, self._future())
+        self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._future(-1),
+            status=Booking.Status.COMPLETED,
+        )
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([b["id"] for b in response.data["results"]], [upcoming.id])
+
+    def test_my_invalid_scope_returns_400(self):
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/?scope=nope")
+        self.assertEqual(response.status_code, 400)
+
+    def test_my_is_paginated(self):
+        for i in range(12):
+            self._booking(self.client_a, self.mechanic_1, self._future(i + 1))
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/bookings/my/?scope=current")
+        self.assertEqual(response.data["count"], 12)
+        self.assertEqual(len(response.data["results"]), 10)
+        page2 = self.client.get("/api/bookings/my/?scope=current&page=2")
+        self.assertEqual(len(page2.data["results"]), 2)
+
+    def test_my_is_client_only(self):
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get("/api/bookings/my/").status_code, 403)
+
+    def test_my_requires_auth(self):
+        self.assertEqual(self.client.get("/api/bookings/my/").status_code, 401)
+
+    # --- GET /api/staff/bookings/ ------------------------------------
+
+    def _at(self, day, hour):
+        tz = timezone.get_current_timezone()
+        return timezone.make_aware(datetime.combine(day, time(hour, 0)), tz)
+
+    def test_client_on_staff_bookings_returns_403(self):
+        self.client.force_authenticate(self.client_a)
+        response = self.client.get("/api/staff/bookings/?date=2030-01-01")
+        self.assertEqual(response.status_code, 403)
+
+    def test_staff_requires_auth(self):
+        response = self.client.get("/api/staff/bookings/?date=2030-01-01")
+        self.assertEqual(response.status_code, 401)
+
+    def test_mechanic_sees_only_own_bookings_for_the_day(self):
+        day = timezone.localdate() + timedelta(days=3)
+        own_morning = self._booking(
+            self.client_a, self.mechanic_1, self._at(day, 9)
+        )
+        own_afternoon = self._booking(
+            self.client_b, self.mechanic_1, self._at(day, 14)
+        )
+        self._booking(self.client_a, self.mechanic_2, self._at(day, 10))
+        self._booking(
+            self.client_a,
+            self.mechanic_1,
+            self._at(day + timedelta(days=1), 9),
+        )
+
+        self.client.force_authenticate(self.mech_user_1)
+        response = self.client.get(f"/api/staff/bookings/?date={day.isoformat()}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [b["id"] for b in response.data],
+            [own_morning.id, own_afternoon.id],
+        )
+
+    def test_staff_requires_valid_date(self):
+        self.client.force_authenticate(self.mech_user_1)
+        self.assertEqual(self.client.get("/api/staff/bookings/").status_code, 400)
+        self.assertEqual(
+            self.client.get("/api/staff/bookings/?date=garbage").status_code, 400
+        )
+        self.assertEqual(
+            self.client.get("/api/staff/bookings/?date=2030-02-31").status_code, 400
+        )
+>>>>>>> REPLACE
+```
+
+```bash
+cd backend && python manage.py test bookings.tests_lists
+```
+
+> Tokens: 16k sent, 3.4k received. Cost: $0.07 message, $0.19 session.  
+> backend/bookings/tests_lists.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/bookings/views.py  
+> Applied edit to backend/bookings/status.py  
+> Applied edit to backend/bookings/urls.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/bookings/tests_lists.py  
+> Commit 2823b56 feat: add client booking list, detail view and mechanic daily list  
+> cd backend && python manage.py test bookings.tests_lists  
+> Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
