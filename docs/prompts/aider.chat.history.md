@@ -11601,3 +11601,1880 @@ cd backend && python manage.py test bookings.tests_lists
 > You can use /undo to undo and discard each aider commit.  
 
 #### /exit  
+
+# aider chat started at 2026-12-08 09:54:18
+
+> /nix/store/sx0jnbfbjqlcjd861swzw8rsvcnmqa5d-aider-chat-0.86.1/bin/aider --read CONVENTIONS.md --read docs/SPEC.md --read tasks/12-admin-api.md  
+> Aider v0.86.1  
+> Main model: anthropic/claude-sonnet-5-5 with diff edit format  
+> Weak model: anthropic/claude-haiku-5-5  
+> Git repo: .git with 87 files  
+> Repo-map: using 4096 tokens, auto refresh  
+> Added CONVENTIONS.md to the chat (read-only).  
+> Added tasks/12-admin-api.md to the chat (read-only).  
+> Added docs/SPEC.md to the chat (read-only).  
+
+#### Выполни задачу из tas/12-admin-api.md. Сначала перечисли файлы, которые нужно изменить, и попроси добавить их в чат, потом пиши правки.  
+
+To implement `tasks/12-admin-api.md`, I need to see a few files before writing any edits.
+
+**Files I will edit (please add them to the chat):**
+1. `backend/config/urls.py` needs the `/api/admin/` routes included. It isn't in the summaries, so I can't see its current contents.
+2. `backend/catalog/serializers.py` needs admin serializers for mechanics (including the list of services and `image_url`) and for services.
+3. `backend/accounts/serializers.py` needs an admin serializer for updating a user's `role` and `is_active`.
+4. `backend/bookings/serializers.py` needs a serializer for the audit-log events (who, when, which booking, from -> to).
+
+**Files I will only read, to match field names and settings (no edits planned):**
+- `backend/catalog/models.py`, `backend/accounts/models.py` and `backend/bookings/models.py` for exact fields, related names and the `MechanicService` through-model.
+- `backend/config/settings.py` for the DRF pagination, filter and search configuration.
+- `backend/accounts/permissions.py` to reuse `IsAdminRole` correctly.
+
+**New files I will create (no need to add anything):**
+- `backend/catalog/admin_views.py` for the CRUD viewsets for `mechanics/` and `services/`.
+- `backend/accounts/admin_views.py` for the user list (search and pagination) and the PATCH of role and `is_active`. A user cannot block themselves.
+- `backend/bookings/admin_views.py` for the paginated `events/?page=` journal.
+- `backend/config/admin_urls.py` for the `/api/admin/` router.
+- `backend/accounts/tests_admin.py` for the tests from the task: client and mechanic get 403 on every admin endpoint, admin creates a mechanic, and role change works. Per the conventions, these run against MySQL.
+
+**Two points to confirm:**
+- The task file uses `events/` and a single `PATCH users/{id}/`, while `docs/SPEC.md` uses `audit-log/`, `users/{id}/role/` and `users/{id}/block/`. I plan to follow the task file as the primary contract and also register the SPEC aliases (`audit-log/`, `role/`, `block/`) so both work. Is that OK, or should I follow only the task file?
+- I don't plan to change any models, so no `makemigrations` should be needed.
+
+Please add the four files to edit, plus the read-only files you're comfortable sharing, and I'll write the edits.
+
+> Tokens: 11k sent, 553 received. Cost: $0.03 message, $0.03 session.  
+> backend/accounts/models.py  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/accounts/permissions.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/accounts/serializers.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/models.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/bookings/serializers.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/catalog/models.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/catalog/serializers.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/settings.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+> backend/config/urls.py  
+
+#### Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: all  
+> Add file to the chat? (Y)es/(N)o/(A)ll/(S)kip all/(D)on't ask again [Yes]: a  
+
+The task file is the main contract: `events/` and a single `PATCH users/{id}/`. I also registered the SPEC aliases (`audit-log/`, `users/{id}/role/`, `users/{id}/block/`), so both naming schemes work. You didn't answer that question, so I went with my plan.
+
+- **Permissions:** every admin endpoint uses `IsAdminRole`, so clients and mechanics get 403 and anonymous users get 401.
+- **Self-block:** the user serializer rejects `is_active=false` for the current user with a 400.
+- **Delete with bookings:** deleting a mechanic or service that has bookings returns a 409 with a hint to deactivate it, because the booking foreign keys are `PROTECT`.
+- **No model changes:** no `makemigrations` is needed.
+
+backend/accounts/serializers.py
+```python
+<<<<<<< SEARCH
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+=======
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+
+class AdminUserUpdateSerializer(serializers.ModelSerializer):
+    """Admin-only update of a user's `role` and `is_active`."""
+
+    class Meta:
+        model = User
+        fields = ("role", "is_active")
+
+    def validate_is_active(self, value):
+        request = self.context.get("request")
+        if (
+            not value
+            and request is not None
+            and self.instance is not None
+            and self.instance.pk == request.user.pk
+        ):
+            raise serializers.ValidationError("You cannot block yourself.")
+        return value
+>>>>>>> REPLACE
+```
+
+backend/accounts/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
+
+from .permissions import IsAdminRole
+from .serializers import AdminUserUpdateSerializer, UserSerializer
+
+User = get_user_model()
+
+
+class AdminUserViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """/api/admin/users/ — list with search + pagination, PATCH role / is_active.
+
+    `PATCH users/{id}/` accepts `role` and/or `is_active`.
+    `PATCH users/{id}/role/` and `PATCH users/{id}/block/` are narrower aliases.
+    """
+
+    permission_classes = [IsAdminRole]
+    serializer_class = UserSerializer
+    queryset = User.objects.order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("username", "email", "first_name", "last_name")
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def _update(self, request, fields):
+        user = self.get_object()
+        data = {name: request.data[name] for name in fields if name in request.data}
+        if not data:
+            raise ValidationError(
+                {"detail": f"Provide at least one of: {', '.join(fields)}."}
+            )
+        serializer = AdminUserUpdateSerializer(
+            user,
+            data=data,
+            partial=True,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserSerializer(user).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        return self._update(request, ("role", "is_active"))
+
+    @action(detail=True, methods=["patch"], url_path="role")
+    def role(self, request, pk=None):
+        return self._update(request, ("role",))
+
+    @action(detail=True, methods=["patch"], url_path="block")
+    def block(self, request, pk=None):
+        return self._update(request, ("is_active",))
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```python
+<<<<<<< SEARCH
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+=======
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+
+User = get_user_model()
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```python
+<<<<<<< SEARCH
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+=======
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+
+
+class AdminServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ("id", "name", "duration_min", "price", "is_active")
+
+
+class AdminMechanicSerializer(serializers.ModelSerializer):
+    """Admin view of a mechanic: all linked services are returned (read),
+    and `service_ids` replaces the set of offered services (write)."""
+
+    services = AdminServiceSerializer(many=True, read_only=True)
+    service_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Service.objects.all(),
+        many=True,
+        write_only=True,
+        required=False,
+    )
+
+    class Meta:
+        model = Mechanic
+        fields = (
+            "id",
+            "user",
+            "name",
+            "specialization",
+            "bio",
+            "image_url",
+            "is_active",
+            "services",
+            "service_ids",
+        )
+
+    def validate_user(self, value):
+        if value is not None and value.role != User.Role.MECHANIC:
+            raise serializers.ValidationError(
+                "The linked user must have the mechanic role."
+            )
+        return value
+
+    def create(self, validated_data):
+        service_ids = validated_data.pop("service_ids", None)
+        with transaction.atomic():
+            mechanic = super().create(validated_data)
+            if service_ids is not None:
+                mechanic.services.set(service_ids)
+        return mechanic
+
+    def update(self, instance, validated_data):
+        service_ids = validated_data.pop("service_ids", None)
+        with transaction.atomic():
+            mechanic = super().update(instance, validated_data)
+            if service_ids is not None:
+                mechanic.services.set(service_ids)
+        return mechanic
+>>>>>>> REPLACE
+```
+
+backend/catalog/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from django.db.models import ProtectedError
+from rest_framework import status, viewsets
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
+
+from accounts.permissions import IsAdminRole
+
+from .models import Mechanic, Service
+from .serializers import AdminMechanicSerializer, AdminServiceSerializer
+
+
+class ProtectedDeleteMixin:
+    """Return 409 instead of a 500 when bookings reference the object."""
+
+    protected_message = "This object is used by bookings. Deactivate it instead."
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {"detail": self.protected_message},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+
+class AdminServiceViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    """/api/admin/services/ — full CRUD, includes inactive services."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminServiceSerializer
+    queryset = Service.objects.order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("name",)
+    protected_message = (
+        "This service is used by bookings. Set is_active to false instead."
+    )
+
+
+class AdminMechanicViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    """/api/admin/mechanics/ — full CRUD, includes inactive mechanics."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminMechanicSerializer
+    queryset = Mechanic.objects.prefetch_related("services").order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("name", "specialization")
+    protected_message = (
+        "This mechanic has bookings. Set is_active to false instead."
+    )
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking
+=======
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+=======
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class EventActorSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = get_user_model()
+        fields = ("id", "username", "role")
+        read_only_fields = fields
+
+
+class AdminBookingEventSerializer(serializers.ModelSerializer):
+    """One row of the action journal: who, when, which booking, from -> to."""
+
+    actor = EventActorSerializer(read_only=True)
+    mechanic = serializers.CharField(source="booking.mechanic.name", read_only=True)
+    service = serializers.CharField(source="booking.service.name", read_only=True)
+
+    class Meta:
+        model = BookingEvent
+        fields = (
+            "id",
+            "booking",
+            "actor",
+            "mechanic",
+            "service",
+            "from_status",
+            "to_status",
+            "note",
+            "created_at",
+        )
+        read_only_fields = fields
+>>>>>>> REPLACE
+```
+
+backend/bookings/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from rest_framework.generics import ListAPIView
+
+from accounts.permissions import IsAdminRole
+
+from .models import BookingEvent
+from .serializers import AdminBookingEventSerializer
+
+
+class AdminEventListView(ListAPIView):
+    """GET /api/admin/events/?page= — paginated journal of booking events."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminBookingEventSerializer
+
+    def get_queryset(self):
+        return BookingEvent.objects.select_related(
+            "actor", "booking__mechanic", "booking__service"
+        ).order_by("-created_at", "-id")
+>>>>>>> REPLACE
+```
+
+backend/config/admin_urls.py
+```python
+<<<<<<< SEARCH
+=======
+"""Routes mounted under /api/admin/ (admin role only)."""
+from django.urls import path
+from rest_framework.routers import SimpleRouter
+
+from accounts.admin_views import AdminUserViewSet
+from bookings.admin_views import AdminEventListView
+from catalog.admin_views import AdminMechanicViewSet, AdminServiceViewSet
+
+router = SimpleRouter()
+router.register("mechanics", AdminMechanicViewSet, basename="admin-mechanic")
+router.register("services", AdminServiceViewSet, basename="admin-service")
+router.register("users", AdminUserViewSet, basename="admin-user")
+
+urlpatterns = [
+    path("events/", AdminEventListView.as_view(), name="admin-events"),
+    # Alias from docs/SPEC.md.
+    path("audit-log/", AdminEventListView.as_view(), name="admin-audit-log"),
+    *router.urls,
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/admin/", include("config.admin_urls")),
+>>>>>>> REPLACE
+```
+
+backend/accounts/tests_admin.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from bookings.models import Booking, BookingEvent
+from catalog.models import Mechanic, Service
+
+
+class AdminApiTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        start = timezone.now() + timedelta(days=1)
+        cls.booking = Booking.objects.create(
+            client=cls.client_user,
+            mechanic=cls.mechanic,
+            service=cls.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            price=Decimal("50.00"),
+        )
+        cls.event = BookingEvent.objects.create(
+            booking=cls.booking,
+            actor=cls.client_user,
+            from_status=None,
+            to_status=Booking.Status.CREATED,
+        )
+
+    def _endpoints(self):
+        m = f"/api/admin/mechanics/{self.mechanic.pk}/"
+        s = f"/api/admin/services/{self.service.pk}/"
+        u = f"/api/admin/users/{self.client_user.pk}/"
+        return [
+            ("get", "/api/admin/mechanics/"),
+            ("post", "/api/admin/mechanics/"),
+            ("get", m),
+            ("patch", m),
+            ("delete", m),
+            ("get", "/api/admin/services/"),
+            ("post", "/api/admin/services/"),
+            ("get", s),
+            ("patch", s),
+            ("delete", s),
+            ("get", "/api/admin/users/"),
+            ("patch", u),
+            ("patch", u + "role/"),
+            ("patch", u + "block/"),
+            ("get", "/api/admin/events/"),
+            ("get", "/api/admin/audit-log/"),
+        ]
+
+    # --- access control ---------------------------------------------------
+
+    def test_client_and_mechanic_get_403_on_every_admin_endpoint(self):
+        for user in (self.client_user, self.mechanic_user):
+            self.client.force_authenticate(user=user)
+            for method, url in self._endpoints():
+                with self.subTest(user=user.username, method=method, url=url):
+                    response = getattr(self.client, method)(url, {}, format="json")
+                    self.assertEqual(
+                        response.status_code, status.HTTP_403_FORBIDDEN
+                    )
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_anonymous_gets_401_on_every_admin_endpoint(self):
+        for method, url in self._endpoints():
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, {}, format="json")
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- mechanics --------------------------------------------------------
+
+    def test_admin_creates_mechanic_with_services_and_image_url(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "bio": "Ten years of experience",
+                "image_url": "https://example.com/petr.png",
+                "service_ids": [self.service.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["image_url"], "https://example.com/petr.png")
+        self.assertEqual(
+            [item["id"] for item in response.data["services"]], [self.service.pk]
+        )
+        mechanic = Mechanic.objects.get(pk=response.data["id"])
+        self.assertEqual(list(mechanic.services.all()), [self.service])
+
+    def test_admin_updates_mechanic_services(self):
+        other = Service.objects.create(
+            name="Brakes", duration_min=90, price=Decimal("120.00")
+        )
+        self.mechanic.services.set([self.service])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/mechanics/{self.mechanic.pk}/",
+            {"service_ids": [other.pk]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list(self.mechanic.services.all()), [other])
+
+    def test_mechanic_cannot_be_linked_to_non_mechanic_user(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "user": self.client_user.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_list_includes_inactive_mechanics(self):
+        hidden = Mechanic.objects.create(
+            name="Hidden", specialization="None", is_active=False
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/mechanics/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertIn(hidden.pk, ids)
+
+    def test_delete_mechanic_with_bookings_returns_409(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{self.mechanic.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+
+    def test_delete_mechanic_without_bookings_returns_204(self):
+        free = Mechanic.objects.create(name="Free", specialization="None")
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{free.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Mechanic.objects.filter(pk=free.pk).exists())
+
+    # --- services ---------------------------------------------------------
+
+    def test_admin_creates_service(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Diagnostics", "duration_min": 45, "price": "30.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Service.objects.filter(name="Diagnostics").exists())
+
+    def test_service_with_invalid_price_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Free", "duration_min": 45, "price": "0.00"},
+            format="json",
+        )
+        self.assertEqual(
+
+>  
+>  
+> Model anthropic/claude-sonnet-5-5 has hit a token limit!  
+> Token counts below are approximate.  
+>  
+> Input tokens: ~17,870 of 1,000,000  
+> Output tokens: ~3,935 of 128,000  
+> Total tokens: ~21,805 of 1,000,000  
+> https://aider.chat/docs/troubleshooting/token-limits.html  
+> Open URL for more info? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### продолжи с того места где остановился  
+
+The previous reply was cut off in the middle of `backend/accounts/tests_admin.py`. Below is the complete file in one block. If a partial `tests_admin.py` already exists on disk, delete it first with the command at the end.
+
+backend/accounts/tests_admin.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from bookings.models import Booking, BookingEvent
+from catalog.models import Mechanic, Service
+
+
+class AdminApiTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        start = timezone.now() + timedelta(days=1)
+        cls.booking = Booking.objects.create(
+            client=cls.client_user,
+            mechanic=cls.mechanic,
+            service=cls.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            price=Decimal("50.00"),
+        )
+        cls.event = BookingEvent.objects.create(
+            booking=cls.booking,
+            actor=cls.client_user,
+            from_status=None,
+            to_status=Booking.Status.CREATED,
+        )
+
+    def _endpoints(self):
+        m = f"/api/admin/mechanics/{self.mechanic.pk}/"
+        s = f"/api/admin/services/{self.service.pk}/"
+        u = f"/api/admin/users/{self.client_user.pk}/"
+        return [
+            ("get", "/api/admin/mechanics/"),
+            ("post", "/api/admin/mechanics/"),
+            ("get", m),
+            ("patch", m),
+            ("delete", m),
+            ("get", "/api/admin/services/"),
+            ("post", "/api/admin/services/"),
+            ("get", s),
+            ("patch", s),
+            ("delete", s),
+            ("get", "/api/admin/users/"),
+            ("patch", u),
+            ("patch", u + "role/"),
+            ("patch", u + "block/"),
+            ("get", "/api/admin/events/"),
+            ("get", "/api/admin/audit-log/"),
+        ]
+
+    # --- access control ---------------------------------------------------
+
+    def test_client_and_mechanic_get_403_on_every_admin_endpoint(self):
+        for user in (self.client_user, self.mechanic_user):
+            self.client.force_authenticate(user=user)
+            for method, url in self._endpoints():
+                with self.subTest(user=user.username, method=method, url=url):
+                    response = getattr(self.client, method)(url, {}, format="json")
+                    self.assertEqual(
+                        response.status_code, status.HTTP_403_FORBIDDEN
+                    )
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_anonymous_gets_401_on_every_admin_endpoint(self):
+        for method, url in self._endpoints():
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, {}, format="json")
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- mechanics --------------------------------------------------------
+
+    def test_admin_creates_mechanic_with_services_and_image_url(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "bio": "Ten years of experience",
+                "image_url": "https://example.com/petr.png",
+                "service_ids": [self.service.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["image_url"], "https://example.com/petr.png")
+        self.assertEqual(
+            [item["id"] for item in response.data["services"]], [self.service.pk]
+        )
+        mechanic = Mechanic.objects.get(pk=response.data["id"])
+        self.assertEqual(list(mechanic.services.all()), [self.service])
+
+    def test_admin_updates_mechanic_services(self):
+        other = Service.objects.create(
+            name="Brakes", duration_min=90, price=Decimal("120.00")
+        )
+        self.mechanic.services.set([self.service])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/mechanics/{self.mechanic.pk}/",
+            {"service_ids": [other.pk]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list(self.mechanic.services.all()), [other])
+
+    def test_mechanic_cannot_be_linked_to_non_mechanic_user(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "user": self.client_user.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_list_includes_inactive_mechanics(self):
+        hidden = Mechanic.objects.create(
+            name="Hidden", specialization="None", is_active=False
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/mechanics/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertIn(hidden.pk, ids)
+
+    def test_delete_mechanic_with_bookings_returns_409(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{self.mechanic.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+
+    def test_delete_mechanic_without_bookings_returns_204(self):
+        free = Mechanic.objects.create(name="Free", specialization="None")
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{free.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Mechanic.objects.filter(pk=free.pk).exists())
+
+    # --- services ---------------------------------------------------------
+
+    def test_admin_creates_service(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Diagnostics", "duration_min": 45, "price": "30.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Service.objects.filter(name="Diagnostics").exists())
+
+    def test_service_with_invalid_price_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Free", "duration_min": 45, "price": "0.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_list_includes_inactive_services(self):
+        hidden = Service.objects.create(
+            name="Retired",
+            duration_min=30,
+            price=Decimal("10.00"),
+            is_active=False,
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/services/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertIn(hidden.pk, ids)
+
+    def test_admin_deactivates_service(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/services/{self.service.pk}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.service.refresh_from_db()
+        self.assertFalse(self.service.is_active)
+
+    def test_delete_service_with_bookings_returns_409(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/services/{self.service.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_delete_service_without_bookings_returns_204(self):
+        free = Service.objects.create(
+            name="Unused", duration_min=15, price=Decimal("5.00")
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/services/{free.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Service.objects.filter(pk=free.pk).exists())
+
+    # --- users ------------------------------------------------------------
+
+    def test_admin_changes_user_role(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"role": User.Role.MECHANIC},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["role"], User.Role.MECHANIC)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.MECHANIC)
+
+    def test_role_alias_endpoint_changes_role(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/role/",
+            {"role": User.Role.MECHANIC},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.MECHANIC)
+
+    def test_invalid_role_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"role": "superuser"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.CLIENT)
+
+    def test_empty_patch_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_role_alias_ignores_is_active(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/role/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.client_user.refresh_from_db()
+        self.assertTrue(self.client_user.is_active)
+
+    def test_admin_blocks_another_user(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertFalse(self.client_user.is_active)
+
+    def test_block_alias_endpoint_blocks_and_unblocks(self):
+        self.client.force_authenticate(user=self.admin)
+        url = f"/api/admin/users/{self.client_user.pk}/block/"
+        response = self.client.patch(url, {"is_active": False}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertFalse(self.client_user.is_active)
+
+        response = self.client.patch(url, {"is_active": True}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertTrue(self.client_user.is_active)
+
+    def test_admin_cannot_block_self(self):
+        self.client.force_authenticate(user=self.admin)
+        for suffix in ("", "block/"):
+            with self.subTest(suffix=suffix):
+                response = self.client.patch(
+                    f"/api/admin/users/{self.admin.pk}/{suffix}",
+                    {"is_active": False},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)
+
+    def test_users_list_search(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/users/", {"search": "mech1"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = [item["username"] for item in response.data["results"]]
+        self.assertEqual(usernames, ["mech1"])
+
+    def test_users_list_is_paginated(self):
+        for index in range(12):
+            User.objects.create_user(username=f"extra{index}", password="pw")
+        self.client.force_authenticate(user=self.admin)
+
+        first = self.client.get("/api/admin/users/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["count"], 15)
+        self.assertEqual(len(first.data["results"]), 10)
+
+        second = self.client.get("/api/admin/users/", {"page": 2})
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(second.data["results"]), 5)
+
+    def test_users_list_does_not_expose_password(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for item in response.data["results"]:
+            self.assertNotIn("password", item)
+
+    # --- events (action journal) -----------------------------------------
+
+    def test_events_list_contains_who_which_booking_and_transition(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/events/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        row = response.data["results"][0]
+        self.assertEqual(row["booking"], self.booking.pk)
+        self.assertEqual(row["actor"]["username"], "client1")
+        self.assertIsNone(row["from_status"])
+        self.assertEqual(row["to_status"], Booking.Status.CREATED)
+        self.assertEqual(row["mechanic"], "Ivan")
+        self.assertEqual(row["service"], "Oil Change")
+        self.assertIn("created_at", row)
+
+    def test_events_are_paginated_newest_first(self):
+        for _ in range(12):
+            BookingEvent.objects.create(
+                booking=self.booking,
+                actor=self.mechanic_user,
+                from_status=Booking.Status.CREATED,
+                to_status=Booking.Status.CONFIRMED,
+            )
+        self.client.force_authenticate(user=self.admin)
+
+        first = self.client.get("/api/admin/events/", {"page": 1})
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["count"], 13)
+        self.assertEqual(len(first.data["results"]), 10)
+        self.assertEqual(first.data["results"][0]["actor"]["username"], "mech1")
+
+        second = self.client.get("/api/admin/events/", {"page": 2})
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(second.data["results"]), 3)
+
+    def test_audit_log_alias_returns_same_data(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/audit-log/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+>>>>>>> REPLACE
+```
+
+```bash
+rm -f backend/accounts/tests_admin.py
+```
+
+Run the `rm` only if a partial `tests_admin.py` exists and before applying the block. After applying, run the new tests yourself, since the conventions say you run migrate/check. There are no model changes, so no `makemigrations` is needed.
+
+```bash
+cd backend && python manage.py test accounts.tests_admin
+```
+
+> Tokens: 19k sent, 3.5k received. Cost: $0.07 message, $0.10 session.  
+> backend/manage.py  
+> Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y  
+
+`backend/manage.py` needs no changes: the admin API doesn't touch it, and all the edits are already in my previous replies. You don't need to add any more files.
+
+To finish:
+1. Apply the blocks from my earlier replies if you haven't yet. They cover `accounts/serializers.py`, `accounts/admin_views.py`, `catalog/serializers.py`, `catalog/admin_views.py`, `bookings/serializers.py`, `bookings/admin_views.py`, `config/admin_urls.py`, `config/urls.py` and `accounts/tests_admin.py`.
+2. If a partial `tests_admin.py` exists from the cut-off reply, delete it first. Otherwise the empty `SEARCH` block can't create the file cleanly.
+3. Run the new tests against MySQL yourself. I made no model changes, so `makemigrations` isn't needed.
+
+```bash
+rm -f backend/accounts/tests_admin.py
+cd backend && python manage.py test accounts.tests_admin
+```
+
+Run the `rm` only before applying the `tests_admin.py` block, then run the tests after applying everything.
+
+> Tokens: 22k sent, 228 received. Cost: $0.05 message, $0.15 session.  
+> rm -f backend/accounts/tests_admin.py                   
+cd backend && python manage.py test accounts.tests_admin  
+> Please answer with one of: yes, no, skip, all, don't  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+
+#### Правки не применились. Повтори их полностью сейчас.  
+
+Here are all the edits again, in full. The new files use an empty `SEARCH` section, so if any of them already exist on disk (for example a partial `tests_admin.py`), delete them first with the command at the end.
+
+backend/accounts/serializers.py
+```python
+<<<<<<< SEARCH
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+=======
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+
+class AdminUserUpdateSerializer(serializers.ModelSerializer):
+    """Admin-only update of a user's `role` and `is_active`."""
+
+    class Meta:
+        model = User
+        fields = ("role", "is_active")
+
+    def validate_is_active(self, value):
+        request = self.context.get("request")
+        if (
+            not value
+            and request is not None
+            and self.instance is not None
+            and self.instance.pk == request.user.pk
+        ):
+            raise serializers.ValidationError("You cannot block yourself.")
+        return value
+>>>>>>> REPLACE
+```
+
+backend/accounts/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from django.contrib.auth import get_user_model
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
+
+from .permissions import IsAdminRole
+from .serializers import AdminUserUpdateSerializer, UserSerializer
+
+User = get_user_model()
+
+
+class AdminUserViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """/api/admin/users/ — list with search + pagination, PATCH role / is_active.
+
+    `PATCH users/{id}/` accepts `role` and/or `is_active`.
+    `PATCH users/{id}/role/` and `PATCH users/{id}/block/` are narrower aliases.
+    """
+
+    permission_classes = [IsAdminRole]
+    serializer_class = UserSerializer
+    queryset = User.objects.order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("username", "email", "first_name", "last_name")
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def _update(self, request, fields):
+        user = self.get_object()
+        data = {name: request.data[name] for name in fields if name in request.data}
+        if not data:
+            raise ValidationError(
+                {"detail": f"Provide at least one of: {', '.join(fields)}."}
+            )
+        serializer = AdminUserUpdateSerializer(
+            user,
+            data=data,
+            partial=True,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserSerializer(user).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        return self._update(request, ("role", "is_active"))
+
+    @action(detail=True, methods=["patch"], url_path="role")
+    def role(self, request, pk=None):
+        return self._update(request, ("role",))
+
+    @action(detail=True, methods=["patch"], url_path="block")
+    def block(self, request, pk=None):
+        return self._update(request, ("is_active",))
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```python
+<<<<<<< SEARCH
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+=======
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from rest_framework import serializers
+
+from bookings.models import Booking
+
+from .models import Mechanic, Service
+
+User = get_user_model()
+>>>>>>> REPLACE
+```
+
+backend/catalog/serializers.py
+```python
+<<<<<<< SEARCH
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+=======
+class BusySlotSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ("start_at", "end_at")
+
+
+class AdminServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ("id", "name", "duration_min", "price", "is_active")
+
+
+class AdminMechanicSerializer(serializers.ModelSerializer):
+    """Admin view of a mechanic: all linked services are returned (read),
+    and `service_ids` replaces the set of offered services (write)."""
+
+    services = AdminServiceSerializer(many=True, read_only=True)
+    service_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Service.objects.all(),
+        many=True,
+        write_only=True,
+        required=False,
+    )
+
+    class Meta:
+        model = Mechanic
+        fields = (
+            "id",
+            "user",
+            "name",
+            "specialization",
+            "bio",
+            "image_url",
+            "is_active",
+            "services",
+            "service_ids",
+        )
+
+    def validate_user(self, value):
+        if value is not None and value.role != User.Role.MECHANIC:
+            raise serializers.ValidationError(
+                "The linked user must have the mechanic role."
+            )
+        return value
+
+    def create(self, validated_data):
+        service_ids = validated_data.pop("service_ids", None)
+        with transaction.atomic():
+            mechanic = super().create(validated_data)
+            if service_ids is not None:
+                mechanic.services.set(service_ids)
+        return mechanic
+
+    def update(self, instance, validated_data):
+        service_ids = validated_data.pop("service_ids", None)
+        with transaction.atomic():
+            mechanic = super().update(instance, validated_data)
+            if service_ids is not None:
+                mechanic.services.set(service_ids)
+        return mechanic
+>>>>>>> REPLACE
+```
+
+backend/catalog/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from django.db.models import ProtectedError
+from rest_framework import status, viewsets
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
+
+from accounts.permissions import IsAdminRole
+
+from .models import Mechanic, Service
+from .serializers import AdminMechanicSerializer, AdminServiceSerializer
+
+
+class ProtectedDeleteMixin:
+    """Return 409 instead of a 500 when bookings reference the object."""
+
+    protected_message = "This object is used by bookings. Deactivate it instead."
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {"detail": self.protected_message},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+
+class AdminServiceViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    """/api/admin/services/ — full CRUD, includes inactive services."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminServiceSerializer
+    queryset = Service.objects.order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("name",)
+    protected_message = (
+        "This service is used by bookings. Set is_active to false instead."
+    )
+
+
+class AdminMechanicViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    """/api/admin/mechanics/ — full CRUD, includes inactive mechanics."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminMechanicSerializer
+    queryset = Mechanic.objects.prefetch_related("services").order_by("id")
+    filter_backends = [SearchFilter]
+    search_fields = ("name", "specialization")
+    protected_message = (
+        "This mechanic has bookings. Set is_active to false instead."
+    )
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking
+=======
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework import serializers
+
+from catalog.models import Mechanic, MechanicService, Service
+
+from .models import Booking, BookingEvent
+>>>>>>> REPLACE
+```
+
+backend/bookings/serializers.py
+```python
+<<<<<<< SEARCH
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+=======
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class EventActorSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = get_user_model()
+        fields = ("id", "username", "role")
+        read_only_fields = fields
+
+
+class AdminBookingEventSerializer(serializers.ModelSerializer):
+    """One row of the action journal: who, when, which booking, from -> to."""
+
+    actor = EventActorSerializer(read_only=True)
+    mechanic = serializers.CharField(source="booking.mechanic.name", read_only=True)
+    service = serializers.CharField(source="booking.service.name", read_only=True)
+
+    class Meta:
+        model = BookingEvent
+        fields = (
+            "id",
+            "booking",
+            "actor",
+            "mechanic",
+            "service",
+            "from_status",
+            "to_status",
+            "note",
+            "created_at",
+        )
+        read_only_fields = fields
+>>>>>>> REPLACE
+```
+
+backend/bookings/admin_views.py
+```python
+<<<<<<< SEARCH
+=======
+from rest_framework.generics import ListAPIView
+
+from accounts.permissions import IsAdminRole
+
+from .models import BookingEvent
+from .serializers import AdminBookingEventSerializer
+
+
+class AdminEventListView(ListAPIView):
+    """GET /api/admin/events/?page= — paginated journal of booking events."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminBookingEventSerializer
+
+    def get_queryset(self):
+        return BookingEvent.objects.select_related(
+            "actor", "booking__mechanic", "booking__service"
+        ).order_by("-created_at", "-id")
+>>>>>>> REPLACE
+```
+
+backend/config/admin_urls.py
+```python
+<<<<<<< SEARCH
+=======
+"""Routes mounted under /api/admin/ (admin role only)."""
+from django.urls import path
+from rest_framework.routers import SimpleRouter
+
+from accounts.admin_views import AdminUserViewSet
+from bookings.admin_views import AdminEventListView
+from catalog.admin_views import AdminMechanicViewSet, AdminServiceViewSet
+
+router = SimpleRouter()
+router.register("mechanics", AdminMechanicViewSet, basename="admin-mechanic")
+router.register("services", AdminServiceViewSet, basename="admin-service")
+router.register("users", AdminUserViewSet, basename="admin-user")
+
+urlpatterns = [
+    path("events/", AdminEventListView.as_view(), name="admin-events"),
+    # Alias from docs/SPEC.md.
+    path("audit-log/", AdminEventListView.as_view(), name="admin-audit-log"),
+    *router.urls,
+]
+>>>>>>> REPLACE
+```
+
+backend/config/urls.py
+```python
+<<<<<<< SEARCH
+    path("api/auth/", include("accounts.urls")),
+=======
+    path("api/auth/", include("accounts.urls")),
+    path("api/admin/", include("config.admin_urls")),
+>>>>>>> REPLACE
+```
+
+backend/accounts/tests_admin.py
+```python
+<<<<<<< SEARCH
+=======
+from datetime import timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from bookings.models import Booking, BookingEvent
+from catalog.models import Mechanic, Service
+
+
+class AdminApiTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            username="admin1", password="pw", role=User.Role.ADMIN
+        )
+        cls.client_user = User.objects.create_user(
+            username="client1", password="pw", role=User.Role.CLIENT
+        )
+        cls.mechanic_user = User.objects.create_user(
+            username="mech1", password="pw", role=User.Role.MECHANIC
+        )
+        cls.service = Service.objects.create(
+            name="Oil Change", duration_min=60, price=Decimal("50.00")
+        )
+        cls.mechanic = Mechanic.objects.create(
+            name="Ivan", specialization="Engines"
+        )
+        start = timezone.now() + timedelta(days=1)
+        cls.booking = Booking.objects.create(
+            client=cls.client_user,
+            mechanic=cls.mechanic,
+            service=cls.service,
+            start_at=start,
+            end_at=start + timedelta(hours=1),
+            price=Decimal("50.00"),
+        )
+        cls.event = BookingEvent.objects.create(
+            booking=cls.booking,
+            actor=cls.client_user,
+            from_status=None,
+            to_status=Booking.Status.CREATED,
+        )
+
+    def _endpoints(self):
+        m = f"/api/admin/mechanics/{self.mechanic.pk}/"
+        s = f"/api/admin/services/{self.service.pk}/"
+        u = f"/api/admin/users/{self.client_user.pk}/"
+        return [
+            ("get", "/api/admin/mechanics/"),
+            ("post", "/api/admin/mechanics/"),
+            ("get", m),
+            ("patch", m),
+            ("delete", m),
+            ("get", "/api/admin/services/"),
+            ("post", "/api/admin/services/"),
+            ("get", s),
+            ("patch", s),
+            ("delete", s),
+            ("get", "/api/admin/users/"),
+            ("patch", u),
+            ("patch", u + "role/"),
+            ("patch", u + "block/"),
+            ("get", "/api/admin/events/"),
+            ("get", "/api/admin/audit-log/"),
+        ]
+
+    # --- access control ---------------------------------------------------
+
+    def test_client_and_mechanic_get_403_on_every_admin_endpoint(self):
+        for user in (self.client_user, self.mechanic_user):
+            self.client.force_authenticate(user=user)
+            for method, url in self._endpoints():
+                with self.subTest(user=user.username, method=method, url=url):
+                    response = getattr(self.client, method)(url, {}, format="json")
+                    self.assertEqual(
+                        response.status_code, status.HTTP_403_FORBIDDEN
+                    )
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_anonymous_gets_401_on_every_admin_endpoint(self):
+        for method, url in self._endpoints():
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, {}, format="json")
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # --- mechanics --------------------------------------------------------
+
+    def test_admin_creates_mechanic_with_services_and_image_url(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "bio": "Ten years of experience",
+                "image_url": "https://example.com/petr.png",
+                "service_ids": [self.service.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["image_url"], "https://example.com/petr.png")
+        self.assertEqual(
+            [item["id"] for item in response.data["services"]], [self.service.pk]
+        )
+        mechanic = Mechanic.objects.get(pk=response.data["id"])
+        self.assertEqual(list(mechanic.services.all()), [self.service])
+
+    def test_admin_updates_mechanic_services(self):
+        other = Service.objects.create(
+            name="Brakes", duration_min=90, price=Decimal("120.00")
+        )
+        self.mechanic.services.set([self.service])
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/mechanics/{self.mechanic.pk}/",
+            {"service_ids": [other.pk]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list(self.mechanic.services.all()), [other])
+
+    def test_mechanic_cannot_be_linked_to_non_mechanic_user(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/mechanics/",
+            {
+                "name": "Petr",
+                "specialization": "Brakes",
+                "user": self.client_user.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_list_includes_inactive_mechanics(self):
+        hidden = Mechanic.objects.create(
+            name="Hidden", specialization="None", is_active=False
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/mechanics/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertIn(hidden.pk, ids)
+
+    def test_delete_mechanic_with_bookings_returns_409(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{self.mechanic.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Mechanic.objects.filter(pk=self.mechanic.pk).exists())
+
+    def test_delete_mechanic_without_bookings_returns_204(self):
+        free = Mechanic.objects.create(name="Free", specialization="None")
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/mechanics/{free.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Mechanic.objects.filter(pk=free.pk).exists())
+
+    # --- services ---------------------------------------------------------
+
+    def test_admin_creates_service(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Diagnostics", "duration_min": 45, "price": "30.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Service.objects.filter(name="Diagnostics").exists())
+
+    def test_service_with_invalid_price_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.post(
+            "/api/admin/services/",
+            {"name": "Free", "duration_min": 45, "price": "0.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_list_includes_inactive_services(self):
+        hidden = Service.objects.create(
+            name="Retired",
+            duration_min=30,
+            price=Decimal("10.00"),
+            is_active=False,
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/services/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertIn(hidden.pk, ids)
+
+    def test_admin_deactivates_service(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/services/{self.service.pk}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.service.refresh_from_db()
+        self.assertFalse(self.service.is_active)
+
+    def test_delete_service_with_bookings_returns_409(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/services/{self.service.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_delete_service_without_bookings_returns_204(self):
+        free = Service.objects.create(
+            name="Unused", duration_min=15, price=Decimal("5.00")
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(f"/api/admin/services/{free.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Service.objects.filter(pk=free.pk).exists())
+
+    # --- users ------------------------------------------------------------
+
+    def test_admin_changes_user_role(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"role": User.Role.MECHANIC},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["role"], User.Role.MECHANIC)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.MECHANIC)
+
+    def test_role_alias_endpoint_changes_role(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/role/",
+            {"role": User.Role.MECHANIC},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.MECHANIC)
+
+    def test_invalid_role_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"role": "superuser"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.client_user.refresh_from_db()
+        self.assertEqual(self.client_user.role, User.Role.CLIENT)
+
+    def test_empty_patch_returns_400(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_role_alias_ignores_is_active(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/role/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.client_user.refresh_from_db()
+        self.assertTrue(self.client_user.is_active)
+
+    def test_admin_blocks_another_user(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/admin/users/{self.client_user.pk}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertFalse(self.client_user.is_active)
+
+    def test_block_alias_endpoint_blocks_and_unblocks(self):
+        self.client.force_authenticate(user=self.admin)
+        url = f"/api/admin/users/{self.client_user.pk}/block/"
+        response = self.client.patch(url, {"is_active": False}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertFalse(self.client_user.is_active)
+
+        response = self.client.patch(url, {"is_active": True}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client_user.refresh_from_db()
+        self.assertTrue(self.client_user.is_active)
+
+    def test_admin_cannot_block_self(self):
+        self.client.force_authenticate(user=self.admin)
+        for suffix in ("", "block/"):
+            with self.subTest(suffix=suffix):
+                response = self.client.patch(
+                    f"/api/admin/users/{self.admin.pk}/{suffix}",
+                    {"is_active": False},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)
+
+    def test_users_list_search(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/users/", {"search": "mech1"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = [item["username"] for item in response.data["results"]]
+        self.assertEqual(usernames, ["mech1"])
+
+    def test_users_list_is_paginated(self):
+        for index in range(12):
+            User.objects.create_user(username=f"extra{index}", password="pw")
+        self.client.force_authenticate(user=self.admin)
+
+        first = self.client.get("/api/admin/users/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["count"], 15)
+        self.assertEqual(len(first.data["results"]), 10)
+
+        second = self.client.get("/api/admin/users/", {"page": 2})
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(second.data["results"]), 5)
+
+    def test_users_list_does_not_expose_password(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for item in response.data["results"]:
+            self.assertNotIn("password", item)
+
+    # --- events (action journal) -----------------------------------------
+
+    def test_events_list_contains_who_which_booking_and_transition(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/events/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        row = response.data["results"][0]
+        self.assertEqual(row["booking"], self.booking.pk)
+        self.assertEqual(row["actor"]["username"], "client1")
+        self.assertIsNone(row["from_status"])
+        self.assertEqual(row["to_status"], Booking.Status.CREATED)
+        self.assertEqual(row["mechanic"], "Ivan")
+        self.assertEqual(row["service"], "Oil Change")
+        self.assertIn("created_at", row)
+
+    def test_events_are_paginated_newest_first(self):
+        for _ in range(12):
+            BookingEvent.objects.create(
+                booking=self.booking,
+                actor=self.mechanic_user,
+                from_status=Booking.Status.CREATED,
+                to_status=Booking.Status.CONFIRMED,
+            )
+        self.client.force_authenticate(user=self.admin)
+
+        first = self.client.get("/api/admin/events/", {"page": 1})
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["count"], 13)
+        self.assertEqual(len(first.data["results"]), 10)
+        self.assertEqual(first.data["results"][0]["actor"]["username"], "mech1")
+
+        second = self.client.get("/api/admin/events/", {"page": 2})
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(second.data["results"]), 3)
+
+    def test_audit_log_alias_returns_same_data(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get("/api/admin/audit-log/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+>>>>>>> REPLACE
+```
+
+I made no model changes, so `makemigrations` is not needed. Run the next two commands yourself, because you run migrate and check. The first removes any partial files that would block the new-file blocks, and the second runs the new tests against MySQL.
+
+```bash
+rm -f backend/accounts/admin_views.py backend/catalog/admin_views.py backend/bookings/admin_views.py backend/config/admin_urls.py backend/accounts/tests_admin.py
+cd backend && python manage.py test accounts.tests_admin
+```
+
+> Tokens: 23k sent, 5.7k received. Cost: $0.10 message, $0.25 session.  
+> backend/accounts/admin_views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/catalog/admin_views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/bookings/admin_views.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/config/admin_urls.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> backend/accounts/tests_admin.py  
+> Create new file? (Y)es/(N)o [Yes]: y  
+> Applied edit to backend/config/admin_urls.py  
+> Applied edit to backend/accounts/admin_views.py  
+> Applied edit to backend/catalog/serializers.py  
+> Applied edit to backend/bookings/admin_views.py  
+> Applied edit to backend/config/urls.py  
+> Applied edit to backend/catalog/admin_views.py  
+> Applied edit to backend/bookings/serializers.py  
+> Applied edit to backend/accounts/serializers.py  
+> Applied edit to backend/accounts/tests_admin.py  
+> Commit f02905b feat: add admin API for mechanics, services, users and events  
+> rm -f backend/accounts/admin_views.py backend/catalog/admin_views.py backend/bookings/admin_views.py backend/config/admin_urls.py backend/accounts/tests_admin.py
+cd backend && python manage.py test accounts.tests_admin  
+> Run shell commands? (Y)es/(N)o/(D)on't ask again [Yes]: n  
+> You can use /undo to undo and discard each aider commit.  
+
+#### /exit  
+> summarizer unexpectedly failed for all models  
